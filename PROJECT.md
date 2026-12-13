@@ -645,7 +645,7 @@ kleidi-task/
 │   │   ├── middleware/
 │   │   │   ├── auth.go
 │   │   │   ├── logging.go
-│   │   │   └── cors.go
+│   │   │   └── origin.go
 │   │   ├── handlers/
 │   │   │   ├── tasks.go
 │   │   │   ├── projects.go

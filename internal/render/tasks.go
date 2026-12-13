@@ -7,8 +7,9 @@
 //	# | type | status | pri | category | title
 //
 // Parent/child structure rides inside the title cell — a parent shows its
-// progress as "(done/total)", a child is prefixed with ChildPrefix — so
-// splitting a task never widens the table.
+// progress as "(done/total)", a child is prefixed with ChildPrefix — and so do
+// dependencies: a blocked task ends with "[blocked by #n]". Neither widens the
+// table.
 //
 // Renderers never re-sort: they preserve the order the service layer returned
 // (priority DESC, created_at DESC), so pagination and filters stay meaningful.
@@ -61,15 +62,18 @@ var TaskColumns = []Column{
 const ChildPrefix = "└ "
 
 // Title renders the title cell: a parent carries its child progress, a child
-// is indented under it.
+// is indented under it, and a blocked task names what it waits for.
 func Title(t core.Task) string {
+	title := t.Title
 	if t.IsParent() {
-		return fmt.Sprintf("%s (%d/%d)", t.Title, t.ChildDone, t.ChildTotal)
+		title = fmt.Sprintf("%s (%d/%d)", t.Title, t.ChildDone, t.ChildTotal)
+	} else if t.IsChild() {
+		title = ChildPrefix + t.Title
 	}
-	if t.IsChild() {
-		return ChildPrefix + t.Title
+	if t.IsBlocked() {
+		title += fmt.Sprintf(" [blocked by %s]", core.FormatIDs(t.BlockedBy))
 	}
-	return t.Title
+	return title
 }
 
 // ListMeta is the optional context line rendered above a task list.

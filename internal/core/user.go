@@ -108,9 +108,12 @@ func (s *UserService) Authenticate(ctx context.Context, username, password strin
 }
 
 // HasUsers returns true if any users with passwords exist (auth is enabled).
+// When that cannot be determined it answers true, so an error never opens access.
 func (s *UserService) HasUsers(ctx context.Context) bool {
 	var count int
-	s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE password_hash != ''").Scan(&count)
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE password_hash != ''").Scan(&count); err != nil {
+		return true
+	}
 	return count > 0
 }
 

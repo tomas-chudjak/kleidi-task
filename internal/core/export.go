@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/tomas-chudjak/kleidi-task/internal/db/generated"
 	"strings"
 	"time"
 )
@@ -86,6 +87,7 @@ func ImportJSON(data []byte) (ExportData, error) {
 }
 
 // ImportTasks creates tasks from import data, skipping duplicates by title.
+// Either every other task is imported or none.
 func ImportTasks(ctx context.Context, taskService *TaskService, tasks []Task, source Source) (created, skipped int, err error) {
 	// Load existing tasks for duplicate detection
 	existing, err := taskService.List(ctx, ListTasksFilter{Limit: 10000})
@@ -97,12 +99,14 @@ func ImportTasks(ctx context.Context, taskService *TaskService, tasks []Task, so
 		titleSet[strings.ToLower(t.Title)] = true
 	}
 
+	var params []generated.CreateTaskParams
+	var rejected []string
 	for _, t := range tasks {
 		if titleSet[strings.ToLower(t.Title)] {
 			skipped++
 			continue
 		}
-		_, err := taskService.Create(ctx, CreateTaskInput{
+		p, err := taskService.prepareCreate(ctx, CreateTaskInput{
 			Title:       t.Title,
 			Description: t.Description,
 			Type:        t.Type,
@@ -111,10 +115,32 @@ func ImportTasks(ctx context.Context, taskService *TaskService, tasks []Task, so
 			Source:      source,
 		})
 		if err != nil {
-			return created, skipped, fmt.Errorf("creating task %q: %w", t.Title, err)
+			rejected = append(rejected, fmt.Sprintf("- %q: %v", t.Title, err))
+			continue
 		}
-		created++
+		params = append(params, p)
 		titleSet[strings.ToLower(t.Title)] = true
 	}
-	return created, skipped, nil
+	if len(rejected) > 0 {
+		return 0, 0, fmt.Errorf("%w: nothing was imported, %d task(s) cannot be created:\n%s", ErrInvalidInput, len(rejected), strings.Join(rejected, "\n"))
+	}
+
+	var rows []generated.Task
+	err = taskService.inTx(ctx, func(q *generated.Queries) error {
+		for _, p := range params {
+			row, err := q.CreateTask(ctx, p)
+			if err != nil {
+				return fmt.Errorf("creating task %q: %w", p.Title, err)
+			}
+			rows = append(rows, row)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, t := range tasksFromRows(rows) {
+		taskService.fireHook(EventTaskCreate, t)
+	}
+	return len(rows), skipped, nil
 }

@@ -4,9 +4,12 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
@@ -25,7 +28,13 @@ type Manager struct {
 	registryPath string
 
 	mu         sync.Mutex
-	projectDBs map[string]*sql.DB // keyed by absolute path
+	projectDBs map[string]*projectDB // keyed by absolute path
+}
+
+type projectDB struct {
+	*sql.DB
+	// backupChecked is when this process last made sure a daily backup exists.
+	backupChecked time.Time
 }
 
 // NewManager creates a new database manager and initializes the global registry
@@ -51,21 +60,29 @@ func NewManagerWithRegistryDir(registryDir string) (*Manager, error) {
 		return nil, fmt.Errorf("opening registry database: %w", err)
 	}
 
-	if err := runMigrations(registryDB, registryMigrations, "migrations/registry"); err != nil {
+	backupDir := filepath.Join(registryDir, "backups", "registry")
+	if err := migrate(registryDB, registryMigrations, "migrations/registry", backupDir); err != nil {
 		registryDB.Close()
 		return nil, fmt.Errorf("running registry migrations: %w", err)
 	}
 
+	dailyBackup(registryDB, backupDir)
+
 	return &Manager{
 		registryDB:   registryDB,
 		registryPath: registryPath,
-		projectDBs:   make(map[string]*sql.DB),
+		projectDBs:   make(map[string]*projectDB),
 	}, nil
 }
 
 // RegistryDB returns the global registry database connection.
 func (m *Manager) RegistryDB() *sql.DB {
 	return m.registryDB
+}
+
+// RegistryDir returns the directory of the global registry.
+func (m *Manager) RegistryDir() string {
+	return filepath.Dir(m.registryPath)
 }
 
 // ProjectDB returns a database connection for the given project path.
@@ -82,22 +99,28 @@ func (m *Manager) ProjectDB(projectPath string) (*sql.DB, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if db, ok := m.projectDBs[dbPath]; ok {
-		return db, nil
+	backupDir := m.BackupDir(absPath)
+
+	p, ok := m.projectDBs[dbPath]
+	if !ok {
+		db, err := openDB(dbPath)
+		if err != nil {
+			return nil, fmt.Errorf("opening project database at %s: %w", dbPath, err)
+		}
+		if err := migrate(db, projectMigrations, "migrations/project", backupDir); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("running project migrations: %w", err)
+		}
+		p = &projectDB{DB: db}
+		m.projectDBs[dbPath] = p
 	}
 
-	db, err := openDB(dbPath)
-	if err != nil {
-		return nil, fmt.Errorf("opening project database at %s: %w", dbPath, err)
+	// MCP servers live for days, so checking only on open would miss most of them.
+	if time.Since(p.backupChecked) > backupCheckInterval {
+		p.backupChecked = time.Now()
+		dailyBackup(p.DB, backupDir)
 	}
-
-	if err := runMigrations(db, projectMigrations, "migrations/project"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("running project migrations: %w", err)
-	}
-
-	m.projectDBs[dbPath] = db
-	return db, nil
+	return p.DB, nil
 }
 
 // InitProject creates the .tasks/ directory and initializes the project database.
@@ -166,25 +189,73 @@ func (m *Manager) Close() error {
 	return nil
 }
 
+// openDB opens a SQLite database. Every setting goes through the DSN because
+// pragmas are per connection and database/sql opens connections on demand: a
+// pragma run once through Exec would reach only the first of them.
+//
+// Several processes share each file (one MCP server per client plus the CLI),
+// so writers wait for each other, and transactions take the write lock up front
+// instead of failing when a read later turns into a write.
 func openDB(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", dsn(path,
+		"_pragma=busy_timeout(10000)",
+		"_pragma=journal_mode(WAL)",
+		"_pragma=foreign_keys(1)",
+		"_txlock=immediate",
+	))
 	if err != nil {
 		return nil, err
 	}
-
-	// Enable WAL mode for better concurrent read performance
-	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+	if err := db.Ping(); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("enabling WAL mode: %w", err)
+		return nil, err
 	}
-
-	// Enable foreign keys
-	if _, err := db.Exec("PRAGMA foreign_keys=ON"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("enabling foreign keys: %w", err)
-	}
-
 	return db, nil
+}
+
+// dsn appends driver options to a file path. The driver splits at the first
+// "?", so a path that contains one has to be passed as an escaped URI.
+func dsn(path string, options ...string) string {
+	if strings.Contains(path, "?") {
+		path = "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
+	}
+	return path + "?" + strings.Join(options, "&")
+}
+
+// migrate brings a database up to date. An existing database is backed up and
+// the backup verified first; without that backup the migration does not run.
+func migrate(db *sql.DB, fs embed.FS, dir, backupDir string) error {
+	latest, err := latestVersion(fs, dir)
+	if err != nil {
+		return err
+	}
+
+	// Another process may be migrating the same file. Each migration is one
+	// transaction, so the loser fails cleanly and finds the work done on retry.
+	for attempt := 0; ; attempt++ {
+		current, err := schemaVersion(db)
+		if err != nil {
+			return fmt.Errorf("reading schema version: %w", err)
+		}
+		if current >= latest {
+			return nil
+		}
+		if current > 0 {
+			name := fmt.Sprintf("%sv%03d_%s.db", migrationPrefix, current, time.Now().Format("20060102_150405"))
+			if err := verifiedBackup(db, filepath.Join(backupDir, name)); err != nil {
+				return fmt.Errorf("backup before migration failed, database left unchanged: %w", err)
+			}
+			prune(backupDir, migrationPrefix, migrationBackupsKept)
+		}
+		err = runMigrations(db, fs, dir)
+		if err == nil {
+			return nil
+		}
+		if attempt >= 5 {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func runMigrations(db *sql.DB, fs embed.FS, dir string) error {
@@ -198,4 +269,3 @@ func runMigrations(db *sql.DB, fs embed.FS, dir string) error {
 	}
 	return nil
 }
-

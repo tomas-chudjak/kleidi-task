@@ -28,4 +28,6 @@ ENV HOME=/data
 EXPOSE 7842
 
 ENTRYPOINT ["klt"]
-CMD ["serve", "--host", "0.0.0.0", "--port", "7842"]
+# Answers to localhost only. To serve another name, override the command and add
+# --allowed-host <name>.
+CMD ["serve", "--host", "0.0.0.0", "--port", "7842", "--allowed-host", "localhost"]

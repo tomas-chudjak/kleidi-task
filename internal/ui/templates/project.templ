@@ -433,6 +433,7 @@ templ TaskRow(task core.Task, slug string, workflows []core.WorkflowDef) {
 			if task.Status == core.StatusDone {
 				<a
 					href={ templ.SafeURL(fmt.Sprintf("/p/%s/tasks/%d/archive", slug, task.ID)) }
+					data-post
 					class="klt-btn-archive"
 					title="Archive"
 				>

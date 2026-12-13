@@ -119,9 +119,67 @@ Flags:
 | `--status` | New status: `todo`, `doing`, `done` |
 | `--priority`, `-p` | New priority |
 
+### klt note
+
+Append to a task's work log. Notes are never overwritten.
+
+```bash
+klt note 42 "Migration done, the API is next"
+```
+
+### klt next, klt claim
+
+```bash
+klt next                    # what can be started now, best first
+klt next --claim            # take the first one
+klt claim 42                # take a given one (--force to take it over)
+```
+
+A claim ends when the task is done or back in todo, and can be taken over after 2 hours without activity.
+
+### klt block
+
+```bash
+klt block 42 40 41          # 42 waits until 40 and 41 are done
+klt block 42 41 --remove
+```
+
+### klt revisions
+
+```bash
+klt revisions 42            # earlier titles and descriptions
+klt revisions 42 --show 3
+klt revisions 42 --restore 3
+```
+
+### klt restore
+
+```bash
+klt restore                 # list deleted tasks
+klt restore 42
+```
+
+Children deleted together with their parent come back with it.
+
+### klt brief, klt overview
+
+`klt brief` prints a short digest of open work in the current project and nothing outside of one. `klt overview` covers all projects.
+
+To give every Claude Code session the digest, add to `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "klt brief" }] }
+    ]
+  }
+}
+```
+
 ### klt delete
 
-Permanently delete a task.
+Delete a task and its children. `klt restore` brings them back.
 
 ```bash
 klt delete 42
@@ -189,6 +247,7 @@ Start the HTTP server with Web UI and REST API.
 klt serve                        # localhost:7842
 klt serve --port 8080            # custom port
 klt serve --host 0.0.0.0        # bind to all interfaces (for Docker)
+klt serve --allowed-host tasks.example.com  # behind a reverse proxy
 ```
 
 ### klt mcp
@@ -231,6 +290,16 @@ Backup the current project's database.
 ```bash
 klt backup
 ```
+
+This is in addition to the automatic backups in `~/.tasks/backups/<project>-<hash>/`: one a day (the last 14 are kept) and one before every schema migration (always kept). To go back to one, close all sessions using the project and copy the file over `.tasks/tasks.db`, removing `tasks.db-wal` and `tasks.db-shm`.
+
+### klt doctor
+
+Check the data, backups and git status of every registered project. Reports only, changes nothing.
+
+### klt project prune
+
+List registered projects whose database no longer exists; `--yes` removes them from the registry. No file is deleted.
 
 ### klt version
 

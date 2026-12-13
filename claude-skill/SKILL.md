@@ -135,7 +135,12 @@ When you start working on a task, always call `task_get` first. The response inc
 | `task_get` | Get task details by ID |
 | `task_update` | Update task fields |
 | `task_complete` | Mark task as done |
-| `task_delete` | Permanently delete a task |
+| `task_next` | Find (and with `claim=true` take) the next ready task |
+| `task_claim` | Take a task for this session |
+| `task_note` | Append progress, decisions and what is left to the work log |
+| `task_depend` | Make a task wait for other tasks |
+| `project_overview` | Unfinished work across all projects |
+| `task_delete` | Delete a task (restorable with `klt restore`) |
 | `project_list` | List all registered projects |
 | `project_current` | Get current project (based on cwd) |
 | `project_stats` | Get todo/doing/done/bugs counts |

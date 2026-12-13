@@ -38,21 +38,14 @@ func (s *TaskService) Split(ctx context.Context, parentID int64, children []Chil
 		}
 	}
 
-	order, err := s.queries.MaxChildOrder(ctx, sql.NullInt64{Int64: parentID, Valid: true})
-	if err != nil {
-		return nil, fmt.Errorf("getting child order: %w", err)
-	}
-
-	created := make([]Task, 0, len(children))
-	for _, c := range children {
-		order++
-
+	// Validate every child before writing, then insert them all or none.
+	params := make([]generated.CreateTaskParams, len(children))
+	for i, c := range children {
 		description := c.Description
 		if strings.TrimSpace(description) == "" {
 			description = s.GetTemplateForType(ctx, string(parent.Type))
 		}
-
-		child, err := s.Create(ctx, CreateTaskInput{
+		params[i], err = s.prepareCreate(ctx, CreateTaskInput{
 			Title:       strings.TrimSpace(c.Title),
 			Description: description,
 			Type:        parent.Type,
@@ -61,22 +54,44 @@ func (s *TaskService) Split(ctx context.Context, parentID int64, children []Chil
 			Source:      parent.Source,
 		})
 		if err != nil {
-			return created, fmt.Errorf("creating child %q: %w", c.Title, err)
+			return nil, fmt.Errorf("child %q: %w", c.Title, err)
 		}
-
-		if err := s.queries.SetTaskParent(ctx, generated.SetTaskParentParams{
-			ParentID:   sql.NullInt64{Int64: parentID, Valid: true},
-			ChildOrder: order,
-			ID:         child.ID,
-		}); err != nil {
-			return created, fmt.Errorf("linking child #%d: %w", child.ID, err)
-		}
-
-		child.ParentID = &parentID
-		child.ChildOrder = order
-		created = append(created, child)
 	}
 
+	parentRef := sql.NullInt64{Int64: parentID, Valid: true}
+	var created []Task
+	err = s.inTx(ctx, func(q *generated.Queries) error {
+		order, err := q.MaxChildOrder(ctx, parentRef)
+		if err != nil {
+			return fmt.Errorf("getting child order: %w", err)
+		}
+		for _, p := range params {
+			order++
+			row, err := q.CreateTask(ctx, p)
+			if err != nil {
+				return fmt.Errorf("creating child %q: %w", p.Title, err)
+			}
+			if err := q.SetTaskParent(ctx, generated.SetTaskParentParams{
+				ParentID:   parentRef,
+				ChildOrder: order,
+				ID:         row.ID,
+			}); err != nil {
+				return fmt.Errorf("linking child #%d: %w", row.ID, err)
+			}
+			child := taskFromRow(row)
+			child.ParentID = &parentID
+			child.ChildOrder = order
+			created = append(created, child)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	for _, child := range created {
+		s.fireHook(EventTaskCreate, child)
+	}
 	return created, nil
 }
 
@@ -86,16 +101,9 @@ func (s *TaskService) Children(ctx context.Context, parentID int64) ([]Task, err
 	if err != nil {
 		return nil, fmt.Errorf("listing children of #%d: %w", parentID, err)
 	}
-	tasks := make([]Task, len(rows))
-	for i, r := range rows {
-		tasks[i] = taskFromRow(r)
-	}
+	tasks := tasksFromRows(rows)
+	s.attachRelations(ctx, tasks)
 	return tasks, nil
-}
-
-// OpenChildCount returns how many of a task's children are not yet done.
-func (s *TaskService) OpenChildCount(ctx context.Context, parentID int64) (int64, error) {
-	return s.queries.CountOpenChildren(ctx, sql.NullInt64{Int64: parentID, Valid: true})
 }
 
 // attachChildProgress fills ChildTotal and ChildDone on any task in the slice

@@ -38,7 +38,7 @@ Consequences:
 
 - Every MCP client (each Claude Code session, Claude Desktop, Cursor) **spawns its own `klt mcp` child process** and talks to it over stdin/stdout. N sessions = N short-lived processes, each dying with its client. Running `klt` "in the background" shares nothing.
 - What is actually shared between sessions is the **SQLite state on disk**: `~/.tasks/registry.db` + each project's `.tasks/tasks.db`.
-- **Project resolution:** tools take an optional `project` (slug or `current`). Without it, the server walks up from the MCP process's cwd looking for `.tasks/` (`ProjectService.DetectProject`, same pattern as Git). With a slug, any session can reach any registered project via the registry — cross-project access works from anywhere.
+- **Project resolution:** tools take an optional `project` (slug or `current`). Without it, the server walks up from the MCP process's cwd looking for `.tasks/` (`ProjectService.DetectProject`, same pattern as Git). A linked git worktree resolves to its main checkout, so all worktrees share one database; phase triggers still run in the worktree. `~/.tasks` is the registry and never counts as a project. With a slug, any session can reach any registered project via the registry — cross-project access works from anywhere.
 - Requirement for a client: `klt` on `$PATH` (installed at `/usr/local/bin/klt`) and one MCP server entry. Canonical config is the user-scope `~/.claude.json` top-level `mcpServers` under the name `kleidi-task` → `klt mcp` — the same name the server advertises in `internal/mcp/server.go` and the one used in the README, `DEV.md` and `docs/mcp-usage.md`. Keep exactly one entry; duplicates under other names just spawn redundant processes with duplicate tool sets.
 
 ## Task List Output Contract (MANDATORY)
@@ -51,9 +51,9 @@ Every surface renders task lists through `internal/render` — one column defini
 
 Rows keep the service-layer order (`priority DESC, created_at DESC`). Unset priority/category render as `–` (`render.EmptyCell`). The header line is `**<project>** — N open, M done`, and pagination appends `Page X/Y (total: Z)` only when there is more than one page.
 
-Parent/child structure rides **inside the title cell** (`render.Title`), never as a column of its own — a parent shows `Title (done/total)`, a child is prefixed with `render.ChildPrefix`. Splitting a task therefore never widens the table.
+Parent/child structure rides **inside the title cell** (`render.Title`), never as a column of its own — a parent shows `Title (done/total)`, a child is prefixed with `render.ChildPrefix`, a waiting task ends with `[blocked by #n]`. Splitting a task therefore never widens the table.
 
-**When answering "what tasks do we have":** call `task_list`, then **print the tool's text block verbatim**. Do not rebuild it as bullets, do not add or drop columns, do not re-sort rows, do not replace it with a prose summary. Commentary goes *after* the table, never instead of it. Use the structured `tasks` array for follow-up tool calls; use the text block for anything the user sees.
+**When answering "what tasks do we have":** call `task_list`, then **print the tool's text block verbatim**. Do not rebuild it as bullets, do not add or drop columns, do not re-sort rows, do not replace it with a prose summary. Commentary goes *after* the table, never instead of it. MCP tools return **text only** (`addTool` in `internal/mcp/server.go`): when structured content was sent too, clients such as Claude Code showed that JSON and dropped the text, so neither this table nor phase instructions reached the agent. Anything an agent has to know must be in the text.
 
 The same rendering is reachable from the terminal:
 
@@ -83,6 +83,25 @@ Children inherit the parent's type, priority and category, are ordered by `child
 Section editing goes through `internal/core/sections.go` (`SectionContent`, `HasSectionContent`, `UpsertSection`, `AppendToSection`) — never rewrite a whole description to change one section.
 
 Changing a column means changing `render.TaskColumns` — then mirroring the order in `internal/ui/templates/project.templ` (`TaskList`/`TaskRow`) and the `grid-template-columns` rules in `internal/ui/static/css/style.css`. Never format a task list ad-hoc in a handler.
+
+## Parallel Sessions
+
+Several sessions work on one project at once. These rules keep them from losing each other's work:
+
+- **Progress goes into notes** (`task_note`), never into the description. The description is the spec; notes are append-only.
+- **Claims** (`task_claim`, `task_next`) hold while the task is `doing` and expire after `core.ClaimTTL` without activity. Starting a task over MCP with `task_update` or `task_advance` claims as well, but only warns on a conflict.
+- **`blocked` is derived** from `task_dependencies`; it is not a status. A child is blocked by whatever blocks its parent.
+- **`expected_version`** rejects a description based on outdated text. The version counts the rows in `task_revisions`.
+- **Writes that read first run in `TaskService.inTx`.** Transactions are `BEGIN IMMEDIATE` (set in the DSN, `internal/db/manager.go`), so a check and its write cannot be split by another process.
+
+## Data Safety
+
+Other projects depend on this data. Never weaken these:
+
+- A database with data is migrated only after a verified backup (`internal/db/backup.go`). No backup, no migration.
+- Migrations are additive: processes of the previous release keep running against the upgraded database.
+- Triggers keep replaced texts (`task_revisions`) and deleted tasks (`task_trash`), whichever code path changed them. Tables holding data about a task have no foreign key to it, so a restore brings everything back.
+- `/usr/local/bin/klt` may be a symlink to this repo's `klt`, so `task build` replaces the binary in daily use. Build elsewhere while developing: `go build -o /tmp/klt ./cmd/klt`.
 
 ## Build & Development Commands
 

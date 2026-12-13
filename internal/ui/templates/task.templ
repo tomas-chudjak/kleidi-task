@@ -27,7 +27,7 @@ func workflowConnectorClass(idx, currentIdx int) string {
 	return ""
 }
 
-templ TaskPage(project core.Project, task core.Task, categories []core.Category, commits []core.Commit, workflow core.WorkflowContext, history []core.HistoryEntry, workflows []core.WorkflowDef, parent *core.Task, children []core.Task) {
+templ TaskPage(project core.Project, task core.Task, categories []core.Category, commits []core.Commit, workflow core.WorkflowContext, history []core.HistoryEntry, workflows []core.WorkflowDef, parent *core.Task, children []core.Task, detail core.TaskDetail) {
 	@Layout(fmt.Sprintf("#%d %s", task.ID, task.Title), project.Slug) {
 		<div data-slug={ project.Slug }></div>
 		<!-- Task toolbar -->
@@ -58,6 +58,7 @@ templ TaskPage(project core.Project, task core.Task, categories []core.Category,
 				if task.Status == core.StatusDone {
 					<a
 						href={ templ.SafeURL(fmt.Sprintf("/p/%s/tasks/%d/archive", project.Slug, task.ID)) }
+						data-post
 						class="klt-toolbar-btn"
 						onclick="return confirm('Archive this task?')"
 					>
@@ -66,8 +67,9 @@ templ TaskPage(project core.Project, task core.Task, categories []core.Category,
 				}
 				<a
 					href={ templ.SafeURL(fmt.Sprintf("/p/%s/tasks/%d/delete", project.Slug, task.ID)) }
+					data-post
 					class="klt-toolbar-btn klt-toolbar-btn--danger"
-					onclick="return confirm('Delete this task? This cannot be undone.')"
+					onclick="return confirm('Delete this task? It can be brought back with: klt restore')"
 				>
 					<i class="icon icon-trash-2"></i> Delete
 				</a>
@@ -88,6 +90,7 @@ templ TaskPage(project core.Project, task core.Task, categories []core.Category,
 				if workflow.NextPhase != "" {
 					<a
 						href={ templ.SafeURL(fmt.Sprintf("/p/%s/tasks/%d/advance", project.Slug, task.ID)) }
+						data-post
 						class="klt-workflow-advance"
 						onclick="return confirm('Advance to next phase?')"
 						title={ "Advance to: " + workflow.NextPhase }
@@ -125,6 +128,7 @@ templ TaskPage(project core.Project, task core.Task, categories []core.Category,
 						<textarea
 							class="klt-textarea"
 							id="desc-editor"
+							data-version={ fmt.Sprintf("%d", task.Version) }
 							name="description"
 							rows="6"
 							placeholder="Add a description..."
@@ -145,23 +149,48 @@ templ TaskPage(project core.Project, task core.Task, categories []core.Category,
 									var patchUrl = ta.closest('.klt-detail-card').querySelector('input[name="title"]')
 										? '/p/' + document.querySelector('[data-slug]').getAttribute('data-slug') + '/tasks/' + window.location.pathname.split('/').pop() + '/field'
 										: '';
-									mde.codemirror.on('blur', function() {
-										if (patchUrl) {
-											fetch(patchUrl, {
-												method: 'PATCH',
-												headers: {'Content-Type': 'application/json'},
-												body: JSON.stringify({description: mde.value()})
-											}).then(function() {
-												var el = document.getElementById('save-indicator');
-												if (el) {
-													el.textContent = 'Saved';
-													el.classList.add('klt-save-indicator--visible');
-													clearTimeout(el._t);
-													el._t = setTimeout(function() { el.classList.remove('klt-save-indicator--visible'); }, 2000);
-												}
-											});
-										}
+									// Save only a real edit, and only on top of the text it started from:
+									// an agent may have changed the description since this page was opened.
+									var saved = mde.value();
+									var version = Number(ta.dataset.version);
+									var conflict = false;
+									// Other fields on this page can move the version too.
+									document.body.addEventListener('htmx:afterRequest', function(e) {
+										var v = e.detail.xhr && e.detail.xhr.getResponseHeader('X-Task-Version');
+										if (v) version = Number(v);
 									});
+									mde.codemirror.on('blur', function() {
+										var value = mde.value();
+										if (!patchUrl || conflict || value === saved) return;
+										fetch(patchUrl, {
+											method: 'PATCH',
+											headers: {'Content-Type': 'application/json'},
+											body: JSON.stringify({description: value, expected_version: version})
+										}).then(function(res) {
+											if (res.status === 409) {
+												conflict = true;
+												alert('The task was changed elsewhere, so your edit was not saved. Copy your text, then reload the page.');
+												return;
+											}
+											if (!res.ok) {
+												return res.text().then(function(text) { alert('Not saved. ' + text); });
+											}
+											saved = value;
+											version = Number(res.headers.get('X-Task-Version'));
+											var el = document.getElementById('save-indicator');
+											if (el) {
+												el.textContent = 'Saved';
+												el.classList.add('klt-save-indicator--visible');
+												clearTimeout(el._t);
+												el._t = setTimeout(function() { el.classList.remove('klt-save-indicator--visible'); }, 2000);
+											}
+										});
+									});
+									var notice = new URLSearchParams(window.location.search).get('advanced');
+									if (notice && notice.startsWith('invalid input')) {
+										history.replaceState(null, '', window.location.pathname);
+										setTimeout(function() { alert(notice); }, 0);
+									}
 								}
 							})();
 						</script>
@@ -186,6 +215,24 @@ templ TaskPage(project core.Project, task core.Task, categories []core.Category,
 						</div>
 						if task.ChildDone < task.ChildTotal {
 							<p class="klt-settings-desc" style="margin:8px 0 0 0;font-size:0.7rem;">This task cannot be completed until every child is done.</p>
+						}
+					</div>
+				}
+
+				if len(detail.DependsOn) > 0 || len(detail.Blocks) > 0 {
+					<div class="klt-detail-card">
+						<h4 class="klt-detail-card-title"><i class="icon icon-link"></i> Dependencies</h4>
+						@relatedTasks(project.Slug, "Waits for", detail.DependsOn)
+						@relatedTasks(project.Slug, "Blocks", detail.Blocks)
+					</div>
+				}
+
+				if len(detail.Notes) > 0 {
+					<div class="klt-detail-card">
+						<h4 class="klt-detail-card-title"><i class="icon icon-clock"></i> Notes</h4>
+						for _, n := range detail.Notes {
+							<p class="klt-settings-desc" style="margin:8px 0 2px 0;font-size:0.7rem;">{ n.CreatedAt.Format("2006-01-02 15:04") } · { n.Author }</p>
+							<div style="white-space:pre-wrap;font-size:0.85rem;">{ n.Body }</div>
 						}
 					</div>
 				}
@@ -341,5 +388,18 @@ templ TaskPage(project core.Project, task core.Task, categories []core.Category,
 				</div>
 			</div>
 		</div>
+	}
+}
+
+// relatedTasks lists the tasks on one side of a dependency.
+templ relatedTasks(slug, label string, tasks []core.Task) {
+	if len(tasks) > 0 {
+		<p class="klt-settings-desc" style="margin:8px 0 2px 0;font-size:0.7rem;">{ label }</p>
+		for _, t := range tasks {
+			<a href={ templ.SafeURL(fmt.Sprintf("/p/%s/t/%d", slug, t.ID)) } class="klt-child-row">
+				<span class={ "klt-badge klt-badge-" + string(t.Status) }>{ string(t.Status) }</span>
+				<span class="klt-child-title">#{ fmt.Sprintf("%d", t.ID) } { t.Title }</span>
+			</a>
+		}
 	}
 }
