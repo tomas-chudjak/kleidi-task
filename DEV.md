@@ -321,6 +321,15 @@ task check        # lint + test
 task dev          # build + run klt serve with hot-reload (air)
 ```
 
+### Publishing a release
+
+Releases are made from a developer machine, without CI. It needs `zip` and `gh` signed in.
+
+1. In `CHANGELOG.md`, move the changes from `Unreleased` to `## [0.2.0] - YYYY-MM-DD`. That section becomes the release notes.
+2. Commit and push `main`.
+3. `task release VERSION=0.2.0 DRY_RUN=1` builds all packages into `dist/` and publishes nothing.
+4. `task release VERSION=0.2.0` runs the tests, builds the packages, pushes the tag and creates the GitHub release.
+
 ---
 
 ## 8. Troubleshooting

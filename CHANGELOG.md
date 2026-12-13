@@ -6,6 +6,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
 - Work log: `task_note` / `klt note` append notes that no later edit can overwrite
@@ -19,6 +21,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `klt serve --allowed-host` for a server behind a reverse proxy
 - `klt export --path` exports a given project
 - `klt project prune` forgets registered projects whose database is gone
+- Packages for Linux, macOS and Windows on the GitHub releases page (`task release`)
 
 ### Changed
 
@@ -35,6 +38,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   directory. `klt doctor` reports a database left there
 - `klt import` stopped half way on an invalid task; now it imports everything or nothing
 - Splitting a task creates all children or none
+- `klt version` reports the real version for builds from source and `go install`
 - Search failed on text such as `auth-flow`, `api/v1` or `C++`
 - The total of a list filtered by category counted all tasks
 - The web editor overwrote newer text when a page left open lost focus

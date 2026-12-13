@@ -175,8 +175,8 @@ To stay focused:
 | Component | Technology | Rationale |
 |---|---|---|
 | **Build orchestration** | `Taskfile` (go-task) | Modern, readable YAML |
-| **Multi-platform builds** | `goreleaser` | Standard for Go OSS projects |
-| **CI/CD** | GitHub Actions | Free, good Go support |
+| **Multi-platform builds** | `scripts/release.sh` | Cross-compiles with plain Go, publishes with `gh` |
+| **CI/CD** | none | Tests and releases run on the developer machine |
 | **Test framework** | stdlib `testing` + `testify` | Idiomatic Go |
 | **DB testing** | `testcontainers-go` (optional) | For integration tests |
 
@@ -704,7 +704,6 @@ kleidi-task/
 ├── go.mod
 ├── go.sum
 ├── sqlc.yaml                          # sqlc config
-├── .goreleaser.yaml
 ├── Makefile
 ├── LICENSE
 ├── README.md

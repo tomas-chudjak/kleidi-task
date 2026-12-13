@@ -20,6 +20,11 @@ Verify:
 klt version
 ```
 
+## Download a package
+
+Packages for Linux, macOS and Windows are on the
+[releases page](https://github.com/tomas-chudjak/kleidi-task/releases). Unpack one and put `klt` on your `PATH`.
+
 ## Build from source
 
 ```bash

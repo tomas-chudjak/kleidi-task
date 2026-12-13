@@ -72,9 +72,17 @@ tasks:
       - ln -sf $(pwd)/{{.BINARY}} /usr/local/bin/{{.BINARY}}
       - echo "Installed klt $(klt version) → $(pwd)/{{.BINARY}}"
 
+  release:
+    desc: "Publish a release: task release VERSION=0.2.0 (DRY_RUN=1 only builds it)"
+    requires:
+      vars: [VERSION]
+    cmds:
+      - ./scripts/release.sh "{{.VERSION}}" "{{.DRY_RUN}}"
+
   clean:
     desc: Clean build artifacts
     cmds:
+      - rm -rf dist
       - rm -f {{.BINARY}}
       - rm -f coverage.out coverage.html
 
