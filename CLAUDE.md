@@ -127,7 +127,7 @@ klt mcp                 # Start stdio MCP server (one process per MCP client)
 
 ## Tech Stack
 
-- **Go 1.25+** — single binary, no CGO (uses `modernc.org/sqlite`)
+- **Go 1.26+** — single binary, no CGO (uses `modernc.org/sqlite`)
 - **sqlc** — type-safe Go from SQL (queries in `internal/db/queries/`, output in `internal/db/generated/`)
 - **goose** — embedded migrations
 - **chi v5** — HTTP router

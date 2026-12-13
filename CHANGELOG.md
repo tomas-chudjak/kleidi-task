@@ -6,6 +6,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-14
+
+### Security
+
+- The description preview in the web UI ran HTML and scripts contained in a task. It is now sanitized with DOMPurify
+- Built with Go 1.26.12, which fixes 33 known vulnerabilities in the standard library that klt could reach
+- Updated `chi` and `golang.org/x/crypto` to versions without known vulnerabilities
+
+### Fixed
+
+- The Docker image failed to build because it used a newer `templ` than the project
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

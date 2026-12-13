@@ -81,7 +81,7 @@ task build    # builds the klt binary
 task install  # symlinks to /usr/local/bin
 ```
 
-Requires Go 1.25+.
+Requires Go 1.26+.
 
 ### Docker
 

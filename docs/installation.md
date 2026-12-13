@@ -5,7 +5,7 @@ weight: 1
 
 ## Prerequisites
 
-- **Go 1.22+** (for building from source)
+- **Go 1.26+** (for building from source)
 - **Node.js 18+** (only for VS Code extension)
 
 ## Install via Go

@@ -8,7 +8,7 @@
 ## 1. Prerequisites
 
 ```bash
-# Go 1.22+
+# Go 1.26+
 go version    # must be >= 1.22
 
 # sqlc — type-safe Go code generator from SQL

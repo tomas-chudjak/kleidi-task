@@ -104,7 +104,7 @@ server {
 
 The Dockerfile uses a multi-stage build:
 
-1. **Builder stage** — golang:1.25-alpine, installs templ, compiles the binary
+1. **Builder stage** — golang:1.26-alpine, compiles the binary
 2. **Runtime stage** — alpine:3.21, copies only the binary (~30MB image)
 
 ```bash

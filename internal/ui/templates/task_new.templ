@@ -75,6 +75,8 @@ templ TaskNewPage(project core.Project, categories []core.Category, config core.
 											placeholder: 'Add a description...',
 											toolbar: ['bold', 'italic', 'heading', '|', 'unordered-list', 'ordered-list', 'checklist', '|', 'code', 'quote', 'link', '|', 'preview', 'side-by-side'],
 											sideBySideFullscreen: false,
+											// Tasks may hold text from anywhere; the preview must not run HTML in it.
+											renderingConfig: { sanitizerFunction: function(html) { return DOMPurify.sanitize(html); } },
 											minHeight: '150px',
 										});
 										// Sync EasyMDE value to textarea before form submit

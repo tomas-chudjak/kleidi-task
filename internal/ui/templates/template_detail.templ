@@ -63,6 +63,8 @@ templ TemplateDetailPage(project core.Project, tpl core.TaskTemplate, workflows 
 											placeholder: 'Template description content...',
 											toolbar: ['bold', 'italic', 'heading', '|', 'unordered-list', 'ordered-list', 'checklist', '|', 'code', 'quote', 'link', '|', 'preview', 'side-by-side'],
 											sideBySideFullscreen: false,
+											// Tasks may hold text from anywhere; the preview must not run HTML in it.
+											renderingConfig: { sanitizerFunction: function(html) { return DOMPurify.sanitize(html); } },
 											minHeight: '200px',
 										});
 										document.getElementById('tpl-form').addEventListener('htmx:configRequest', function(e) {
