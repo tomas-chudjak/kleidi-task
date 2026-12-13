@@ -215,6 +215,9 @@ func TestCreateDefaultsToWarn(t *testing.T) {
 
 func TestCreateTypeWithoutTemplateIsNeverBlocked(t *testing.T) {
 	svc, ctx := enforcementService(t, EnforcementStrict)
+	if _, err := NewWorkflowService(svc.db).CreateWorkflow(ctx, WorkflowDef{TaskType: "spike"}); err != nil {
+		t.Fatalf("registering type: %v", err)
+	}
 
 	if _, err := svc.Create(ctx, CreateTaskInput{
 		Title:       "Spike something",

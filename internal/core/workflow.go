@@ -5,8 +5,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/tomas-chudjak/kleidi-task/internal/db/generated"
@@ -79,18 +83,24 @@ type WorkflowContext struct {
 
 // WorkflowService manages task workflows and phase transitions.
 type WorkflowService struct {
-	db      *sql.DB
 	queries *generated.Queries
+	tasks   *TaskService
+	// workDir is where phase triggers run. Empty disables shell triggers.
+	workDir string
 }
 
 // NewWorkflowService creates a new WorkflowService.
 func NewWorkflowService(db *sql.DB) *WorkflowService {
-	return &WorkflowService{db: db, queries: generated.New(db)}
+	return &WorkflowService{queries: generated.New(db), tasks: NewTaskService(db)}
 }
 
 // GetWorkflow returns the workflow definition for a task type.
 func (s *WorkflowService) GetWorkflow(ctx context.Context, taskType string) (WorkflowDef, error) {
-	row, err := s.queries.GetWorkflow(ctx, taskType)
+	return workflowDef(ctx, s.queries, taskType)
+}
+
+func workflowDef(ctx context.Context, q *generated.Queries, taskType string) (WorkflowDef, error) {
+	row, err := q.GetWorkflow(ctx, taskType)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			// Default fallback: simple 3-phase workflow
@@ -113,7 +123,7 @@ func (s *WorkflowService) GetContext(ctx context.Context, task Task) (WorkflowCo
 		return WorkflowContext{}, err
 	}
 
-	phase := currentPhase(task)
+	phase := phaseForStatus(wf.Phases, task.Status, task.Phase)
 	idx := phaseIndex(wf.Phases, phase)
 
 	wc := WorkflowContext{
@@ -137,56 +147,74 @@ func (s *WorkflowService) GetContext(ctx context.Context, task Task) (WorkflowCo
 
 // Advance moves a task to the next phase in its workflow.
 func (s *WorkflowService) Advance(ctx context.Context, taskID int64) (AdvanceResult, error) {
-	// Get task
-	taskService := NewTaskService(s.db)
-	task, err := taskService.Get(ctx, taskID)
-	if err != nil {
-		return AdvanceResult{}, err
-	}
+	return s.AdvanceAs(ctx, taskID, "")
+}
 
-	wf, err := s.GetWorkflow(ctx, string(task.Type))
-	if err != nil {
-		return AdvanceResult{}, err
-	}
+// AdvanceAs is Advance on behalf of a session. While the task is in progress it
+// is claimed for owner, unless another session holds it or it is blocked.
+func (s *WorkflowService) AdvanceAs(ctx context.Context, taskID int64, owner string) (AdvanceResult, error) {
+	var wf WorkflowDef
+	var prevPhase, nextPhase string
+	var newStatus TaskStatus
 
-	prevPhase := currentPhase(task)
-	idx := phaseIndex(wf.Phases, prevPhase)
+	err := s.tasks.inTx(ctx, func(q *generated.Queries) error {
+		row, err := getTaskRow(ctx, q, taskID)
+		if err != nil {
+			return err
+		}
+		task := taskFromRow(row)
+		if wf, err = workflowDef(ctx, q, string(task.Type)); err != nil {
+			return err
+		}
 
-	if idx >= len(wf.Phases)-1 {
-		return AdvanceResult{}, fmt.Errorf("task #%d is already in final phase %q", taskID, prevPhase)
-	}
+		prevPhase = phaseForStatus(wf.Phases, task.Status, task.Phase)
+		idx := phaseIndex(wf.Phases, prevPhase)
+		if idx >= len(wf.Phases)-1 {
+			return fmt.Errorf("%w: task #%d is already in final phase %q", ErrInvalidInput, taskID, prevPhase)
+		}
 
-	// A phase that declares an output section must have produced it. Otherwise
-	// the workflow walks past a design step that left nothing behind.
-	if section, ok := wf.PhaseOutputs[prevPhase]; ok && section != "" {
-		if !HasSectionContent(task.Description, section) {
-			return AdvanceResult{}, fmt.Errorf(
+		// A phase that declares an output section must have produced it. Otherwise
+		// the workflow walks past a design step that left nothing behind.
+		if section := wf.PhaseOutputs[prevPhase]; section != "" && !HasSectionContent(task.Description, section) {
+			return fmt.Errorf(
 				"%w: phase %q must record its outcome under %q in the task description before advancing — write it there with task_update",
 				ErrInvalidInput, prevPhase, "## "+section,
 			)
 		}
-	}
 
-	nextPhase := wf.Phases[idx+1]
-	newStatus := statusFromPhase(wf.Phases, nextPhase)
-
-	// Update phase and derived status
-	err = s.queries.SetTaskPhase(ctx, generated.SetTaskPhaseParams{
-		Phase:  sql.NullString{String: nextPhase, Valid: true},
-		Status: string(newStatus),
-		ID:     taskID,
+		nextPhase = wf.Phases[idx+1]
+		newStatus = statusFromPhase(wf.Phases, nextPhase)
+		if newStatus == StatusDone {
+			if err := requireNoOpenChildren(ctx, q, taskID); err != nil {
+				return err
+			}
+			if err := q.DeleteClaim(ctx, taskID); err != nil {
+				return fmt.Errorf("releasing claim: %w", err)
+			}
+		} else if err := claimIfFree(ctx, q, row, owner); err != nil {
+			return err
+		}
+		if err := q.SetTaskPhase(ctx, generated.SetTaskPhaseParams{
+			Phase:  sql.NullString{String: nextPhase, Valid: true},
+			Status: string(newStatus),
+			ID:     taskID,
+		}); err != nil {
+			return fmt.Errorf("advancing task: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
-		return AdvanceResult{}, fmt.Errorf("advancing task: %w", err)
+		return AdvanceResult{}, err
 	}
 
-	// If done, also set completed_at
+	task, err := s.tasks.Get(ctx, taskID)
+	if err != nil {
+		return AdvanceResult{}, err
+	}
+	s.tasks.fireHook(EventTaskUpdate, task)
 	if newStatus == StatusDone {
-		taskService.Complete(ctx, taskID)
+		s.tasks.fireHook(EventTaskComplete, task)
 	}
-
-	// Re-fetch updated task
-	task, _ = taskService.Get(ctx, taskID)
 
 	// Record phase transition in history
 	s.recordHistory(ctx, taskID, nextPhase, "phase-advance", "none", fmt.Sprintf("%s → %s", prevPhase, nextPhase), true, 0)
@@ -222,17 +250,27 @@ func (s *WorkflowService) Advance(ctx context.Context, taskID int64) (AdvanceRes
 	}, nil
 }
 
+// triggerTimeout bounds a phase trigger so a hanging command cannot hold the
+// caller forever.
+const triggerTimeout = 5 * time.Minute
+
 // executeShell runs a shell command and records the result.
 func (s *WorkflowService) executeShell(ctx context.Context, taskID int64, phase string, action PhaseAction) HistoryEntry {
+	ctx, cancel := context.WithTimeout(ctx, triggerTimeout)
+	defer cancel()
+
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, "sh", "-c", action.Command)
+	cmd.Dir = s.workDir
+	// Something the command started may outlive it and keep the output open.
+	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
 	duration := time.Since(start).Milliseconds()
-	success := err == nil
+	success := err == nil || (errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil)
 
 	output := stdout.String()
 	if stderr.Len() > 0 {
@@ -246,13 +284,15 @@ func (s *WorkflowService) executeShell(ctx context.Context, taskID int64, phase 
 		output = output[:4000] + "\n... (truncated)"
 	}
 
-	entry := s.recordHistory(ctx, taskID, phase, action.Command, "shell", output, success, duration)
+	// The command may have used up its own deadline; the record must still land.
+	entry := s.recordHistory(context.WithoutCancel(ctx), taskID, phase, action.Command, "shell", output, success, duration)
 	return entry
 }
 
 // resolveAction maps a skill name to a PhaseAction.
 func (s *WorkflowService) resolveAction(skillName string) PhaseAction {
-	// Built-in skill mappings
+	// Built-in skill mappings. They are Go commands, so in any other project the
+	// name is handed to the agent instead, which knows how that project is tested.
 	builtins := map[string]PhaseAction{
 		"run-tests":       {Type: "shell", Command: "go test ./...", Description: "Run test suite"},
 		"lint":            {Type: "shell", Command: "go vet ./...", Description: "Run linter"},
@@ -261,7 +301,7 @@ func (s *WorkflowService) resolveAction(skillName string) PhaseAction {
 		"regression-test": {Type: "shell", Command: "go test -run TestRegression ./...", Description: "Regression tests"},
 	}
 
-	if action, ok := builtins[skillName]; ok {
+	if action, ok := builtins[skillName]; ok && s.isGoProject() {
 		return action
 	}
 
@@ -271,6 +311,14 @@ func (s *WorkflowService) resolveAction(skillName string) PhaseAction {
 		Command:     skillName,
 		Description: skillName,
 	}
+}
+
+func (s *WorkflowService) isGoProject() bool {
+	if s.workDir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(s.workDir, "go.mod"))
+	return err == nil
 }
 
 // ListWorkflows returns all workflow definitions.
@@ -334,12 +382,23 @@ func historyFromRow(row generated.WorkflowHistory) HistoryEntry {
 	}
 }
 
-func currentPhase(task Task) string {
-	if task.Phase != "" {
-		return task.Phase
+// phaseForStatus returns the phase a task is in. The status decides: a stored
+// phase counts only while it agrees with the status, because a task can also
+// change status without walking through its phases.
+func phaseForStatus(phases []string, status TaskStatus, current string) string {
+	if len(phases) == 0 {
+		return string(status)
 	}
-	// No phase set — derive from status
-	return string(task.Status)
+	if slices.Contains(phases, current) && statusFromPhase(phases, current) == status {
+		return current
+	}
+	switch {
+	case status == StatusDone:
+		return phases[len(phases)-1]
+	case status == StatusDoing && len(phases) > 2:
+		return phases[1]
+	}
+	return phases[0]
 }
 
 func phaseIndex(phases []string, phase string) int {

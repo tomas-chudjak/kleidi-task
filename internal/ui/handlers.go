@@ -2,9 +2,11 @@ package ui
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -15,6 +17,21 @@ import (
 
 type UIHandler struct {
 	projectService *core.ProjectService
+}
+
+// writeError reports a service error with the status that fits it, so the page
+// can tell a rejected change from a broken server.
+func writeError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, core.ErrConflict):
+		status = http.StatusConflict
+	case errors.Is(err, core.ErrInvalidInput):
+		status = http.StatusBadRequest
+	}
+	http.Error(w, fmt.Sprintf("Error: %v", err), status)
 }
 
 // workflows returns the workflow definitions for a project path.
@@ -195,7 +212,8 @@ func (h *UIHandler) TaskDetail(w http.ResponseWriter, r *http.Request) {
 		history, _ = wfService.GetHistory(r.Context(), task.ID)
 	}
 	parent, children := h.childContext(r, taskService, task)
-	templates.TaskPage(project, task, categories, commits, workflow, history, h.workflows(r, project.Path), parent, children).Render(r.Context(), w)
+	detail, _ := taskService.Detail(r.Context(), id)
+	templates.TaskPage(project, task, categories, commits, workflow, history, h.workflows(r, project.Path), parent, children, detail).Render(r.Context(), w)
 }
 
 // TaskNewPage renders the detailed task creation page.
@@ -355,7 +373,7 @@ func (h *UIHandler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 
 	task, err := taskService.Complete(r.Context(), id)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Error: %v", err), http.StatusInternalServerError)
+		writeError(w, err)
 		return
 	}
 
@@ -449,12 +467,17 @@ func (h *UIHandler) UpdateTaskField(w http.ResponseWriter, r *http.Request) {
 	if v, ok := input["category"].(string); ok {
 		updateInput.Category = &v
 	}
+	if v, ok := input["expected_version"].(float64); ok {
+		version := int64(v)
+		updateInput.ExpectedVersion = &version
+	}
 
 	task, err := taskService.Update(r.Context(), id, updateInput)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Error: %v", err), http.StatusInternalServerError)
+		writeError(w, err)
 		return
 	}
+	w.Header().Set("X-Task-Version", strconv.FormatInt(task.Version, 10))
 
 	catService, _ := h.projectService.CategoryServiceFor(project.Path)
 	var categories []core.Category
@@ -477,7 +500,8 @@ func (h *UIHandler) UpdateTaskField(w http.ResponseWriter, r *http.Request) {
 		history, _ = wfService.GetHistory(r.Context(), task.ID)
 	}
 	parent, children := h.childContext(r, taskService, task)
-	templates.TaskPage(project, task, categories, commits, workflow, history, h.workflows(r, project.Path), parent, children).Render(r.Context(), w)
+	detail, _ := taskService.Detail(r.Context(), id)
+	templates.TaskPage(project, task, categories, commits, workflow, history, h.workflows(r, project.Path), parent, children, detail).Render(r.Context(), w)
 }
 
 // AdvanceTask advances a task to the next workflow phase and redirects back to detail.
@@ -509,6 +533,9 @@ func (h *UIHandler) AdvanceTask(w http.ResponseWriter, r *http.Request) {
 
 	// Show advance result summary via query param
 	summary := fmt.Sprintf("%s→%s", result.PreviousPhase, result.CurrentPhase)
+	if err != nil {
+		summary = err.Error()
+	}
 	if len(result.ActionResults) > 0 {
 		ok := 0
 		for _, ar := range result.ActionResults {
@@ -518,7 +545,7 @@ func (h *UIHandler) AdvanceTask(w http.ResponseWriter, r *http.Request) {
 		}
 		summary += fmt.Sprintf(" (%d/%d triggers OK)", ok, len(result.ActionResults))
 	}
-	http.Redirect(w, r, fmt.Sprintf("/p/%s/t/%d?advanced=%s", slug, id, summary), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/p/%s/t/%d?advanced=%s", slug, id, url.QueryEscape(summary)), http.StatusSeeOther)
 }
 
 // TaskHistory renders the full workflow history page for a task.
@@ -590,21 +617,30 @@ func (h *UIHandler) BulkAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var failed []string
 	for _, id := range input.IDs {
+		var err error
 		switch input.Action {
 		case "complete":
-			taskService.Complete(r.Context(), id)
+			_, err = taskService.Complete(r.Context(), id)
 		case "delete":
-			taskService.Delete(r.Context(), id)
+			err = taskService.Delete(r.Context(), id)
 		case "archive":
-			taskService.Archive(r.Context(), id)
+			_, err = taskService.Archive(r.Context(), id)
 		case "status":
 			s := core.TaskStatus(input.Value)
-			taskService.Update(r.Context(), id, core.UpdateTaskInput{Status: &s})
+			_, err = taskService.Update(r.Context(), id, core.UpdateTaskInput{Status: &s})
 		case "type":
 			t := core.TaskType(input.Value)
-			taskService.Update(r.Context(), id, core.UpdateTaskInput{Type: &t})
+			_, err = taskService.Update(r.Context(), id, core.UpdateTaskInput{Type: &t})
 		}
+		if err != nil {
+			failed = append(failed, fmt.Sprintf("#%d: %v", id, err))
+		}
+	}
+	if len(failed) > 0 {
+		http.Error(w, strings.Join(failed, "\n"), http.StatusConflict)
+		return
 	}
 
 	// Return updated task list + OOB stats
@@ -782,7 +818,7 @@ func (h *UIHandler) MoveTask(w http.ResponseWriter, r *http.Request) {
 	status := core.TaskStatus(input.Status)
 	_, err = taskService.Update(r.Context(), id, core.UpdateTaskInput{Status: &status})
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Error: %v", err), http.StatusInternalServerError)
+		writeError(w, err)
 		return
 	}
 

@@ -29,12 +29,13 @@ Existing task managers are designed for humans clicking buttons. kleidi-task is 
 - Export/import as JSON or Markdown
 
 **AI Integration**
-- MCP server (stdio) for Claude Desktop, Cursor, VS Code — 24 tools
+- MCP server (stdio) for Claude Desktop, Cursor, VS Code — 29 tools
 - Task workflows with phase-based AI prompts
 - Spec-first task descriptions: templates the agent must fill, an `## Open questions`
   section for unresolved decisions, and a review pass that reports gaps before
   implementation starts
 - Workflow phases that must record their outcome in the task before advancing
+- Notes, claims and dependencies, so parallel sessions can share a project and continue each other's work
 - Source code scanning for TODO/FIXME/HACK comments
 - Claude skill with auto-parse title prefixes
 
@@ -44,6 +45,11 @@ Existing task managers are designed for humans clicking buttons. kleidi-task is 
 - Vim-like keyboard shortcuts
 - Markdown editor for descriptions
 - Workflow editor with trigger configuration
+
+**Data safety**
+- Verified daily backups, and one before every schema migration
+- Earlier texts and deleted tasks can be restored
+- `klt doctor` checks every project's data and backups
 
 **Infrastructure**
 - Docker deployment with compose
@@ -208,6 +214,12 @@ See [docs/mcp-usage.md](docs/mcp-usage.md) for the full MCP tool reference.
 | `klt project list\|stats` | Manage registered projects |
 | `klt user add <name>` | Add a user (enables Basic Auth) |
 | `klt backup` | Backup project database |
+| `klt note <id> <text>` | Append to a task's work log |
+| `klt next` / `klt claim <id>` | Find or take a task |
+| `klt block <id> <depends-on>...` | Make a task wait for others |
+| `klt brief` / `klt overview` | Open work in this project / all projects |
+| `klt revisions <id>` / `klt restore [id]` | Earlier texts / deleted tasks |
+| `klt doctor` | Check data and backups |
 | `klt version` | Show version |
 
 See [docs/cli.md](docs/cli.md) for all flags and examples.

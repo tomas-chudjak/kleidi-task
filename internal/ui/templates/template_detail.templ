@@ -16,6 +16,7 @@ templ TemplateDetailPage(project core.Project, tpl core.TaskTemplate, workflows 
 			<div class="klt-toolbar-right">
 				<a
 					href={ templ.SafeURL(fmt.Sprintf("/p/%s/templates/%d/delete", project.Slug, tpl.ID)) }
+					data-post
 					class="klt-toolbar-btn klt-toolbar-btn--danger"
 					onclick="return confirm('Delete this template?')"
 				>

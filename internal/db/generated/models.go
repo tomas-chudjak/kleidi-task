@@ -46,6 +46,34 @@ type Task struct {
 	ChildOrder  int64          `json:"child_order"`
 }
 
+type TaskClaim struct {
+	TaskID    int64     `json:"task_id"`
+	Owner     string    `json:"owner"`
+	ClaimedAt time.Time `json:"claimed_at"`
+}
+
+type TaskDependency struct {
+	TaskID      int64     `json:"task_id"`
+	DependsOnID int64     `json:"depends_on_id"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type TaskNote struct {
+	ID        int64     `json:"id"`
+	TaskID    int64     `json:"task_id"`
+	Author    string    `json:"author"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type TaskRevision struct {
+	ID          int64          `json:"id"`
+	TaskID      int64          `json:"task_id"`
+	Title       string         `json:"title"`
+	Description sql.NullString `json:"description"`
+	ReplacedAt  time.Time      `json:"replaced_at"`
+}
+
 type TaskTemplate struct {
 	ID                int64     `json:"id"`
 	Name              string    `json:"name"`
@@ -55,6 +83,28 @@ type TaskTemplate struct {
 	CreatedAt         time.Time `json:"created_at"`
 	AgentRules        string    `json:"agent_rules"`
 	ReviewInstruction string    `json:"review_instruction"`
+}
+
+type TaskTrash struct {
+	ID          int64          `json:"id"`
+	Type        string         `json:"type"`
+	Title       string         `json:"title"`
+	Description sql.NullString `json:"description"`
+	Status      string         `json:"status"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+	CompletedAt sql.NullTime   `json:"completed_at"`
+	CreatedBy   int64          `json:"created_by"`
+	AssignedTo  sql.NullInt64  `json:"assigned_to"`
+	Priority    int64          `json:"priority"`
+	Source      string         `json:"source"`
+	Metadata    sql.NullString `json:"metadata"`
+	Category    sql.NullString `json:"category"`
+	IsArchived  int64          `json:"is_archived"`
+	Phase       sql.NullString `json:"phase"`
+	ParentID    sql.NullInt64  `json:"parent_id"`
+	ChildOrder  int64          `json:"child_order"`
+	DeletedAt   time.Time      `json:"deleted_at"`
 }
 
 type TasksFt struct {
@@ -75,6 +125,18 @@ type Workflow struct {
 }
 
 type WorkflowHistory struct {
+	ID         int64     `json:"id"`
+	TaskID     int64     `json:"task_id"`
+	Phase      string    `json:"phase"`
+	Action     string    `json:"action"`
+	ActionType string    `json:"action_type"`
+	Output     string    `json:"output"`
+	Success    int64     `json:"success"`
+	DurationMs int64     `json:"duration_ms"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type WorkflowHistoryTrash struct {
 	ID         int64     `json:"id"`
 	TaskID     int64     `json:"task_id"`
 	Phase      string    `json:"phase"`

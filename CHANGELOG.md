@@ -4,6 +4,50 @@ All notable changes to kleidi-task are documented in this file.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Work log: `task_note` / `klt note` append notes that no later edit can overwrite
+- Claims: `task_claim`, `task_next` / `klt claim`, `klt next` — parallel sessions never get the same task
+- Dependencies: `task_depend` / `klt block` — a waiting task shows `[blocked by #n]`
+- `klt brief` (session start digest), `klt overview` and `project_overview` (all projects)
+- Verified backups: daily, and always before a schema migration; `klt doctor` checks data and backups
+- Earlier texts of a task are kept (`klt revisions`), deleted tasks can be brought back (`klt restore`)
+- `expected_version` rejects an edit based on outdated text; `section` edits one section of a description
+- Linked git worktrees use the task database of the main checkout
+- `klt serve --allowed-host` for a server behind a reverse proxy
+- `klt export --path` exports a given project
+- `klt project prune` forgets registered projects whose database is gone
+
+### Changed
+
+- MCP tools return text only. Clients that received structured content as well showed that JSON
+  and dropped the text, including phase instructions and the task table
+- Changing a status moves the workflow phase along with it
+- An unknown status or task type is rejected with the list of valid ones
+
+### Fixed
+
+- Concurrent sessions no longer fail with `database is locked`
+- A parent could be completed with open children through `task_update` or `task_advance`
+- Tasks created in a directory without a project were silently stored in `~/.tasks`, the registry
+  directory. `klt doctor` reports a database left there
+- `klt import` stopped half way on an invalid task; now it imports everything or nothing
+- Splitting a task creates all children or none
+- Search failed on text such as `auth-flow`, `api/v1` or `C++`
+- The total of a list filtered by category counted all tasks
+- The web editor overwrote newer text when a page left open lost focus
+
+### Security
+
+- Any website could send requests to a running `klt serve`, and through script hooks run commands.
+  Cross-origin requests and foreign host names are now rejected
+- Web UI actions that change data require POST
+- A server reachable from the network needs a user account before hooks can be created in the UI
+- Docker Compose publishes the port on localhost only, and the image answers to `localhost` only;
+  add `--allowed-host <name>` to serve another name
+
 ## [0.1.0] - 2026-04-30
 
 Initial release.

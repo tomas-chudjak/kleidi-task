@@ -17,6 +17,8 @@ curl -u username:password http://localhost:7842/api/v1/projects
 
 When no users are configured, the API is open access.
 
+Requests that a browser sends from another website are rejected with `403`, and so are requests for a foreign host name while the server listens on localhost only. Behind a reverse proxy, name its host with `klt serve --allowed-host tasks.example.com`.
+
 ## Projects
 
 ### List projects
@@ -142,6 +144,19 @@ curl -X PATCH http://localhost:7842/api/v1/projects/kleidi-task/tasks/42 \
 ```
 
 All fields are optional — only provided fields are updated.
+
+The body may also contain `section` (`{"heading": "Design", "content": "..."}`) to replace one section of the description, and `expected_version`: the `version` the edit is based on. If the text has changed since, the response is `409`.
+
+### Work on a task
+
+| Request | Body | Purpose |
+|---|---|---|
+| `GET /projects/{slug}/next` | | Tasks that can be started now, best first |
+| `POST /projects/{slug}/tasks/{id}/claim` | `{"owner": "ci", "force": false}` | Take a task; `409` when it is blocked or taken |
+| `GET /projects/{slug}/tasks/{id}/notes` | | Work log |
+| `POST /projects/{slug}/tasks/{id}/notes` | `{"author": "ci", "body": "..."}` | Append to the work log |
+| `POST /projects/{slug}/tasks/{id}/dependencies` | `{"depends_on": [3, 4]}` | Make the task wait for others |
+| `DELETE /projects/{slug}/tasks/{id}/dependencies/{dependsOn}` | | Remove a dependency |
 
 ### Delete task
 

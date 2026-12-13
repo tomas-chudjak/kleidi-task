@@ -134,6 +134,9 @@ func TestReviewUnknownTaskReturnsNotFound(t *testing.T) {
 
 func TestReviewTypeWithoutTemplateErrorsClearly(t *testing.T) {
 	svc, ctx := reviewService(t)
+	if _, err := NewWorkflowService(svc.db).CreateWorkflow(ctx, WorkflowDef{TaskType: "spike"}); err != nil {
+		t.Fatalf("registering type: %v", err)
+	}
 
 	task, err := svc.Create(ctx, CreateTaskInput{
 		Title:       "Spike",

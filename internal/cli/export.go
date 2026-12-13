@@ -3,10 +3,11 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
+	"github.com/spf13/cobra"
 	"github.com/tomas-chudjak/kleidi-task/internal/core"
 	"github.com/tomas-chudjak/kleidi-task/internal/db"
-	"github.com/spf13/cobra"
 )
 
 var exportCmd = &cobra.Command{
@@ -32,8 +33,15 @@ var exportCmd = &cobra.Command{
 			return fmt.Errorf("getting current directory: %w", err)
 		}
 
-		projectPath, err := projectService.DetectProject(cwd)
-		if err != nil {
+		projectPath, _ := cmd.Flags().GetString("path")
+		if projectPath != "" {
+			if projectPath, err = filepath.Abs(projectPath); err != nil {
+				return err
+			}
+			if !(core.Project{Path: projectPath}).HasDatabase() {
+				return fmt.Errorf("no task database in %s: %w", projectPath, core.ErrNoProject)
+			}
+		} else if projectPath, err = projectService.DetectProject(cwd); err != nil {
 			return err
 		}
 
@@ -108,5 +116,6 @@ func init() {
 	exportCmd.Flags().String("status", "", "Filter by status (todo, doing, done)")
 	exportCmd.Flags().String("type", "", "Filter by type (task, bug, feature, hotfix)")
 	exportCmd.Flags().Bool("archived", false, "Export archived tasks instead")
+	exportCmd.Flags().String("path", "", "Project directory to export (default: the current project)")
 	rootCmd.AddCommand(exportCmd)
 }

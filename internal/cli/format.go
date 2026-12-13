@@ -55,3 +55,28 @@ func printTaskDetail(t core.Task) {
 		}
 	}
 }
+
+// printTaskRelations prints what a task is connected to and its whole work log.
+func printTaskRelations(d core.TaskDetail) {
+	if d.Task.ClaimedBy != "" {
+		fmt.Printf("Claimed by:  %s\n", d.Task.ClaimedBy)
+	}
+	for _, group := range []struct {
+		label string
+		tasks []core.Task
+	}{{"Waits for", d.DependsOn}, {"Blocks", d.Blocks}, {"Child tasks", d.Children}} {
+		if len(group.tasks) == 0 {
+			continue
+		}
+		fmt.Printf("\n%s:\n", group.label)
+		for _, t := range group.tasks {
+			fmt.Printf("  #%d [%s] %s\n", t.ID, t.Status, t.Title)
+		}
+	}
+	if len(d.Notes) > 0 {
+		fmt.Printf("\nNotes:\n")
+		for _, n := range d.Notes {
+			fmt.Printf("\n[%s · %s]\n%s\n", n.CreatedAt.Format("2006-01-02 15:04"), n.Author, n.Body)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tomas-chudjak/kleidi-task/internal/api"
+	"github.com/tomas-chudjak/kleidi-task/internal/api/middleware"
 	"github.com/tomas-chudjak/kleidi-task/internal/config"
 	"github.com/tomas-chudjak/kleidi-task/internal/core"
 	"github.com/tomas-chudjak/kleidi-task/internal/db"
@@ -38,7 +39,12 @@ var serveCmd = &cobra.Command{
 		defer manager.Close()
 
 		projectService := core.NewProjectService(manager)
-		router := api.NewRouter(projectService)
+		allowedHosts, _ := cmd.Flags().GetStringSlice("allowed-host")
+		access := api.Access{Network: !middleware.IsLoopback(host), AllowedHosts: allowedHosts}
+		if access.Exposed() && !projectService.UserService().HasUsers(cmd.Context()) {
+			slog.Warn("server is reachable from the network without authentication — add a user with 'klt user add <name>'", "host", host)
+		}
+		router := api.NewRouter(projectService, access)
 		server := api.NewServer(addr, router)
 
 		// Start auto-archive background routine
@@ -109,6 +115,7 @@ func autoArchiveAll(ctx context.Context, projectService *core.ProjectService) {
 
 func init() {
 	serveCmd.Flags().String("host", "127.0.0.1", "Host to bind to (use 0.0.0.0 for Docker)")
+	serveCmd.Flags().StringSlice("allowed-host", nil, "Host name to answer to besides localhost, e.g. the one of a reverse proxy (repeatable)")
 	serveCmd.Flags().Int("port", 7842, "Port to listen on")
 	rootCmd.AddCommand(serveCmd)
 }

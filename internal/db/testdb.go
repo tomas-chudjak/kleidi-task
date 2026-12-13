@@ -2,30 +2,25 @@ package db
 
 import (
 	"database/sql"
+	"path/filepath"
 	"testing"
-
-	"github.com/pressly/goose/v3"
-	_ "modernc.org/sqlite"
 )
 
-// NewTestProjectDB creates an in-memory SQLite database with project migrations
-// applied. Intended for use in tests only.
+// NewTestProjectDB creates a throwaway project database with the same
+// connection settings as production. It is a file, not ":memory:", because
+// every pooled connection to ":memory:" would see its own empty database.
+// Intended for use in tests only.
 func NewTestProjectDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "tasks.db"))
 	if err != nil {
 		t.Fatalf("opening test db: %v", err)
 	}
+	t.Cleanup(func() { db.Close() })
 
-	goose.SetBaseFS(projectMigrations)
-	goose.SetLogger(goose.NopLogger())
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		t.Fatalf("setting dialect: %v", err)
-	}
-	if err := goose.Up(db, "migrations/project"); err != nil {
+	if err := migrate(db, projectMigrations, "migrations/project", filepath.Join(dir, "backups")); err != nil {
 		t.Fatalf("running migrations: %v", err)
 	}
-
-	t.Cleanup(func() { db.Close() })
 	return db
 }

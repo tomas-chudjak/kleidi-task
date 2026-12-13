@@ -28,7 +28,7 @@ func setupTestAPI(t *testing.T) (*httptest.Server, string) {
 		t.Fatalf("initializing project: %v", err)
 	}
 
-	router := NewRouter(projectService)
+	router := NewRouter(projectService, Access{})
 	server := httptest.NewServer(router)
 
 	t.Cleanup(func() {

@@ -145,6 +145,7 @@ func (s *HookService) execute(hook Hook, event HookEvent, task Task) {
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", hook.Command)
 	cmd.Dir = s.projectPath
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = bytes.NewReader(taskJSON)
 	cmd.Env = append(os.Environ(),
 		fmt.Sprintf("KVT_EVENT=%s", event),

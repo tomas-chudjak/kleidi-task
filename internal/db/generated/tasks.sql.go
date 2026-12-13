@@ -52,13 +52,18 @@ func (q *Queries) ArchiveTask(ctx context.Context, id int64) (Task, error) {
 
 const completeTask = `-- name: CompleteTask :one
 UPDATE tasks
-SET status = 'done'
+SET status = 'done', phase = ?
 WHERE id = ?
 RETURNING id, type, title, description, status, created_at, updated_at, completed_at, created_by, assigned_to, priority, source, metadata, category, is_archived, phase, parent_id, child_order
 `
 
-func (q *Queries) CompleteTask(ctx context.Context, id int64) (Task, error) {
-	row := q.db.QueryRowContext(ctx, completeTask, id)
+type CompleteTaskParams struct {
+	Phase sql.NullString `json:"phase"`
+	ID    int64          `json:"id"`
+}
+
+func (q *Queries) CompleteTask(ctx context.Context, arg CompleteTaskParams) (Task, error) {
+	row := q.db.QueryRowContext(ctx, completeTask, arg.Phase, arg.ID)
 	var i Task
 	err := row.Scan(
 		&i.ID,
@@ -678,7 +683,7 @@ func (q *Queries) UnarchiveTask(ctx context.Context, id int64) (Task, error) {
 
 const updateTask = `-- name: UpdateTask :one
 UPDATE tasks
-SET title = ?, description = ?, status = ?, type = ?, priority = ?, category = ?, metadata = ?
+SET title = ?, description = ?, status = ?, type = ?, priority = ?, category = ?, metadata = ?, phase = ?
 WHERE id = ?
 RETURNING id, type, title, description, status, created_at, updated_at, completed_at, created_by, assigned_to, priority, source, metadata, category, is_archived, phase, parent_id, child_order
 `
@@ -691,6 +696,7 @@ type UpdateTaskParams struct {
 	Priority    int64          `json:"priority"`
 	Category    sql.NullString `json:"category"`
 	Metadata    sql.NullString `json:"metadata"`
+	Phase       sql.NullString `json:"phase"`
 	ID          int64          `json:"id"`
 }
 
@@ -703,6 +709,7 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (Task, e
 		arg.Priority,
 		arg.Category,
 		arg.Metadata,
+		arg.Phase,
 		arg.ID,
 	)
 	var i Task

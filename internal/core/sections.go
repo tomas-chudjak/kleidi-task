@@ -2,6 +2,7 @@ package core
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -10,19 +11,57 @@ import (
 // must not count as a required section.
 var sectionHeadingRe = regexp.MustCompile(`(?m)^##[ \t]+(\S.*?)[ \t]*$`)
 
+var fenceRe = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
+
+// sectionHeading is the position of one heading line in a body.
+type sectionHeading struct {
+	name       string
+	start, end int
+}
+
+// sectionHeadings finds the level-2 headings of a body. A "## " line inside a
+// fenced code block is a comment in somebody's script, not a section. A fence
+// that is never closed is ignored, so it cannot hide the rest of the document.
+func sectionHeadings(body string) []sectionHeading {
+	var all, confirmed []sectionHeading
+	fence := ""
+	for pos := 0; pos < len(body); {
+		next := len(body)
+		if i := strings.IndexByte(body[pos:], '\n'); i >= 0 {
+			next = pos + i + 1
+		}
+		line := strings.TrimRight(body[pos:next], "\r\n")
+
+		if m := fenceRe.FindStringSubmatch(line); m != nil {
+			switch {
+			case fence == "" && !(m[1][0] == '`' && strings.Contains(m[2], "`")):
+				fence = m[1]
+				confirmed = slices.Clone(all)
+			case fence != "" && m[1][0] == fence[0] && len(m[1]) >= len(fence) && strings.TrimSpace(m[2]) == "":
+				fence = ""
+				all = confirmed // drop what was found inside the block
+			}
+		} else if m := sectionHeadingRe.FindStringSubmatch(line); m != nil {
+			all = append(all, sectionHeading{name: strings.TrimSpace(m[1]), start: pos, end: pos + len(line)})
+		}
+		pos = next
+	}
+	return all
+}
+
 // ParseSections extracts the level-2 section headings from a markdown body,
 // in document order, with duplicates removed.
 func ParseSections(body string) []string {
-	matches := sectionHeadingRe.FindAllStringSubmatch(body, -1)
-	if len(matches) == 0 {
+	headings := sectionHeadings(body)
+	if len(headings) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool, len(matches))
-	sections := make([]string, 0, len(matches))
-	for _, m := range matches {
-		name := strings.TrimSpace(m[1])
+	seen := make(map[string]bool, len(headings))
+	sections := make([]string, 0, len(headings))
+	for _, h := range headings {
+		name := h.name
 		key := strings.ToLower(name)
-		if name == "" || seen[key] {
+		if seen[key] {
 			continue
 		}
 		seen[key] = true
@@ -54,18 +93,17 @@ func MissingSections(description string, required []string) []string {
 // the section's content starts, the index where it ends (start of the next
 // level-2 heading, or len(body)), and whether the section was found.
 func sectionBounds(body, heading string) (start, end int, found bool) {
-	locs := sectionHeadingRe.FindAllStringSubmatchIndex(body, -1)
+	headings := sectionHeadings(body)
 	target := strings.ToLower(strings.TrimSpace(heading))
 
-	for i, loc := range locs {
-		name := strings.ToLower(strings.TrimSpace(body[loc[2]:loc[3]]))
-		if name != target {
+	for i, h := range headings {
+		if strings.ToLower(h.name) != target {
 			continue
 		}
-		start = loc[1] // just past the heading line
+		start = h.end // just past the heading line
 		end = len(body)
-		if i+1 < len(locs) {
-			end = locs[i+1][0]
+		if i+1 < len(headings) {
+			end = headings[i+1].start
 		}
 		return start, end, true
 	}
@@ -93,6 +131,11 @@ func HasSectionContent(body, heading string) bool {
 // byte-for-byte intact.
 func UpsertSection(body, heading, content string) string {
 	content = strings.TrimSpace(content)
+	// The heading is already there; content that repeats it would create an empty
+	// section followed by a second one of the same name.
+	if h := sectionHeadings(content); len(h) > 0 && h[0].start == 0 && strings.EqualFold(h[0].name, strings.TrimSpace(heading)) {
+		content = strings.TrimSpace(content[h[0].end:])
+	}
 
 	start, end, found := sectionBounds(body, heading)
 	if !found {

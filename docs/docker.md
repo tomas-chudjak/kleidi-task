@@ -22,7 +22,7 @@ services:
   klt:
     build: .
     ports:
-      - "7842:7842"
+      - "127.0.0.1:7842:7842"
     volumes:
       - klt-data:/data
     restart: unless-stopped
@@ -59,6 +59,16 @@ docker compose exec klt klt user add tomas
 ```
 
 See [authentication.md](authentication.md) for details.
+
+## Network access
+
+The image answers only to the host name `localhost`. To reach it under another name, for example through a reverse proxy, override the command:
+
+```yaml
+    command: ["serve", "--host", "0.0.0.0", "--port", "7842", "--allowed-host", "tasks.example.com"]
+```
+
+The examples publish the port on localhost only. Create a user before publishing it to a network; without one, everybody who can reach the port can read and change all tasks.
 
 ## Production deployment
 
@@ -99,7 +109,7 @@ The Dockerfile uses a multi-stage build:
 
 ```bash
 docker build -t klt .
-docker run -p 7842:7842 -v klt-data:/data klt
+docker run -p 127.0.0.1:7842:7842 -v klt-data:/data klt
 ```
 
 ## Initializing projects
@@ -113,7 +123,7 @@ services:
   klt:
     build: .
     ports:
-      - "7842:7842"
+      - "127.0.0.1:7842:7842"
     volumes:
       - klt-data:/data
       - ./my-project:/projects/my-project

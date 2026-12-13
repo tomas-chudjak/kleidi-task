@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,8 +28,8 @@ type TaskCreateInput struct {
 
 type TaskListInput struct {
 	Project       string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
-	Status        string `json:"status,omitempty" jsonschema:"filter by status,enum=todo,enum=doing,enum=done"`
-	Type          string `json:"type,omitempty" jsonschema:"filter by type,enum=task,enum=bug,enum=feature,enum=hotfix (or custom types)"`
+	Status        string `json:"status,omitempty" jsonschema:"filter by status: todo, doing or done (comma-separated for several)"`
+	Type          string `json:"type,omitempty" jsonschema:"filter by type: task, bug, feature, hotfix or a custom type (comma-separated for several)"`
 	Category      string `json:"category,omitempty" jsonschema:"filter by category (comma-separated for multi-select)"`
 	MinPriority   *int64 `json:"min_priority,omitempty" jsonschema:"minimum priority filter"`
 	CreatedAfter  string `json:"created_after,omitempty" jsonschema:"filter tasks created after this date (ISO 8601)"`
@@ -49,10 +48,40 @@ type TaskUpdateInput struct {
 	ID          int64  `json:"id" jsonschema:"task ID"`
 	Title       string `json:"title,omitempty" jsonschema:"new title"`
 	Description string `json:"description,omitempty" jsonschema:"new description"`
-	Status      string `json:"status,omitempty" jsonschema:"new status,enum=todo,enum=doing,enum=done"`
+	Status      string `json:"status,omitempty" jsonschema:"new status: todo, doing or done"`
 	Type        string `json:"type,omitempty" jsonschema:"new type (task, bug, feature, hotfix, or custom)"`
 	Priority    *int64 `json:"priority,omitempty" jsonschema:"new priority"`
 	Category    string `json:"category,omitempty" jsonschema:"new category"`
+
+	Section         string  `json:"section,omitempty" jsonschema:"heading of the one description section to replace, e.g. 'Design'; added when missing"`
+	SectionContent  *string `json:"section_content,omitempty" jsonschema:"new content of that section, without its heading; required with section"`
+	ExpectedVersion *int64  `json:"expected_version,omitempty" jsonschema:"version from task_get; the update is rejected if the text changed since"`
+}
+
+type TaskNextInput struct {
+	Project  string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
+	Claim    bool   `json:"claim,omitempty" jsonschema:"claim the task for this session"`
+	Type     string `json:"type,omitempty" jsonschema:"only these types (comma-separated)"`
+	Category string `json:"category,omitempty" jsonschema:"only these categories (comma-separated)"`
+}
+
+type TaskClaimInput struct {
+	Project string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
+	ID      int64  `json:"id" jsonschema:"task ID"`
+	Force   bool   `json:"force,omitempty" jsonschema:"take the task over although it is blocked or another session holds it; only when the user agrees"`
+}
+
+type TaskNoteInput struct {
+	Project string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
+	ID      int64  `json:"id" jsonschema:"task ID"`
+	Note    string `json:"note" jsonschema:"markdown text to append"`
+}
+
+type TaskDependInput struct {
+	Project string  `json:"project,omitempty" jsonschema:"project slug or 'current'"`
+	ID      int64   `json:"id" jsonschema:"the task that has to wait"`
+	Add     []int64 `json:"add,omitempty" jsonschema:"IDs of tasks it depends on"`
+	Remove  []int64 `json:"remove,omitempty" jsonschema:"IDs of tasks it no longer depends on"`
 }
 
 type TaskCompleteInput struct {
@@ -72,7 +101,7 @@ type TaskArchiveInput struct {
 
 type TaskSearchInput struct {
 	Project string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
-	Query   string `json:"query" jsonschema:"search query (FTS5 syntax)"`
+	Query   string `json:"query" jsonschema:"words to search for; FTS5 operators also work"`
 	Limit   int64  `json:"limit,omitempty" jsonschema:"max results (default 20)"`
 }
 
@@ -97,7 +126,7 @@ type CategoryOutput struct {
 type TaskBulkUpdateInput struct {
 	Project  string  `json:"project,omitempty" jsonschema:"project slug or 'current'"`
 	IDs      []int64 `json:"ids" jsonschema:"list of task IDs to update"`
-	Status   string  `json:"status,omitempty" jsonschema:"new status for all,enum=todo,enum=doing,enum=done"`
+	Status   string  `json:"status,omitempty" jsonschema:"new status for all: todo, doing or done"`
 	Type     string  `json:"type,omitempty" jsonschema:"new type for all (task, bug, feature, hotfix, or custom)"`
 	Priority *int64  `json:"priority,omitempty" jsonschema:"new priority for all"`
 	Category string  `json:"category,omitempty" jsonschema:"new category for all"`
@@ -218,124 +247,162 @@ type TaskSplitOutput struct {
 }
 
 func (s *Server) registerTools() {
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_create",
 		Description: "Create a new task or bug in a project. REQUIRED: call template_get first to fetch the template for the task type, fill in every template section using the task context, and pass the completed template as the description. This is validated server-side — when the project runs strict template enforcement, a description missing template sections is rejected with the list of missing headings.",
 	}, s.taskCreate)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "template_get",
 		Description: "Get the description template for a task type. Use this BEFORE task_create to fetch the template, fill in each section with relevant content, then pass the filled template as the description to task_create.",
+		Annotations: readOnly,
 	}, s.templateGet)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_review",
 		Description: "Review a task description for gaps, conflicts and unmade decisions before implementation starts. Returns the description, the sections its type requires, and the review instruction — it performs no writes. Apply what you find with task_update: anything with a single obvious answer goes into its section, everything else becomes a question under '## Open questions'.",
+		Annotations: readOnly,
 	}, s.taskReview)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_split",
 		Description: "Split a task into ordered child tasks — the PR-sized chunks the work will land in. Children inherit the parent's type, priority and category; one without its own description gets the type's template skeleton, since the parent carries the spec. Nesting is one level: a child cannot be split further, and a parent cannot be completed while any child is open.",
 	}, s.taskSplit)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_list",
 		Description: "List tasks with optional filters by project, status, and type. Returns a pre-rendered canonical markdown table in the text content — print it verbatim, do not reformat, re-sort or summarize it.",
+		Annotations: readOnly,
 	}, s.taskList)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_search",
 		Description: "Search tasks by title or description (full-text search). Returns the same pre-rendered canonical markdown table as task_list — print it verbatim.",
+		Annotations: readOnly,
 	}, s.taskSearch)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_get",
-		Description: "Get detailed information about a specific task",
+		Description: "Get a task with its description, notes, dependencies, children and the instruction for its current workflow phase. Call this before starting work on a task.",
+		Annotations: readOnly,
 	}, s.taskGet)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_update",
-		Description: "Update an existing task (title, description, status, type, priority)",
+		Description: "Update an existing task. To change part of the description, pass section and section_content instead of rewriting the whole text. To log progress use task_note, not the description. Pass expected_version (from task_get) when replacing a description, so a newer text is not overwritten.",
 	}, s.taskUpdate)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_complete",
-		Description: "Mark a task as done",
+		Description: "Mark a task as done. Reports which tasks this unblocked.",
 	}, s.taskComplete)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_delete",
-		Description: "Permanently delete a task",
+		Description: "Delete a task and its children. Restorable with 'klt restore <id>' in the terminal.",
 	}, s.taskDelete)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_archive",
 		Description: "Archive a completed task (removes it from active views)",
 	}, s.taskArchive)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_unarchive",
 		Description: "Unarchive a task (restore it back to done status)",
 	}, s.taskUnarchive)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "category_list",
 		Description: "List all categories for a project",
+		Annotations: readOnly,
 	}, s.categoryList)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "category_create",
 		Description: "Create a new category (area of work like backend, frontend, design)",
 	}, s.categoryCreate)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_bulk_update",
 		Description: "Update multiple tasks at once (change status, type, priority, or category for a list of task IDs)",
 	}, s.taskBulkUpdate)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_bulk_complete",
 		Description: "Mark multiple tasks as done at once",
 	}, s.taskBulkComplete)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "project_stats_extended",
 		Description: "Get extended project statistics: velocity (completed this week), type breakdown, recent completions",
+		Annotations: readOnly,
 	}, s.projectStatsExtended)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "project_backup",
 		Description: "Create a consistent backup of the project's task database",
 	}, s.projectBackup)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "project_list",
 		Description: "List all registered projects",
+		Annotations: readOnly,
 	}, s.projectList)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "project_current",
 		Description: "Get the current project based on working directory",
+		Annotations: readOnly,
 	}, s.projectCurrent)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "project_stats",
 		Description: "Get task statistics for a project (todo/doing/done counts, open bugs)",
+		Annotations: readOnly,
 	}, s.projectStats)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_advance",
 		Description: "Advance a task to the next workflow phase. Returns suggested skills to execute for the new phase.",
 	}, s.taskAdvance)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "task_history",
 		Description: "Get workflow phase transition history for a task. Shows all phase changes, trigger executions, and their results.",
+		Annotations: readOnly,
 	}, s.taskHistory)
 
-	mcp.AddTool(s.mcpServer, &mcp.Tool{
+	addTool(s, &mcp.Tool{
+		Name:        "task_next",
+		Description: "Find the next task to work on: highest priority, not blocked, not taken. With claim=true it is claimed in the same step, so parallel sessions never get the same task.",
+	}, s.taskNext)
+
+	addTool(s, &mcp.Tool{
+		Name:        "task_claim",
+		Description: "Claim a task for this session and move it to doing. Refused while another active session works on it or while it is blocked. Set the status back to todo to release it.",
+	}, s.taskClaim)
+
+	addTool(s, &mcp.Tool{
+		Name:        "task_note",
+		Description: "Append a note to a task's work log: progress, decisions, commits, what is left. Notes are never overwritten, so use this instead of editing the description, and leave one before ending a session with unfinished work.",
+	}, s.taskNote)
+
+	addTool(s, &mcp.Tool{
+		Name:        "task_depend",
+		Description: "Add or remove dependencies: the task stays blocked until every task it depends on is done. Cycles are rejected.",
+	}, s.taskDepend)
+
+	addTool(s, &mcp.Tool{
+		Name:        "project_overview",
+		Description: "Show unfinished work across all registered projects: open, in progress, blocked and stale counts, and the next task of each.",
+		Annotations: readOnly,
+	}, s.projectOverview)
+
+	addTool(s, &mcp.Tool{
 		Name:        "task_suggest",
 		Description: "Scan source code for TODO/FIXME/HACK/XXX comments and suggest new tasks. Checks for duplicates against existing tasks.",
+		Annotations: readOnly,
 	}, s.taskSuggest)
 }
 
@@ -563,34 +630,24 @@ func (s *Server) taskGet(ctx context.Context, req *mcp.CallToolRequest, input Ta
 		return nil, TaskOutput{}, err
 	}
 
-	task, err := taskService.Get(ctx, input.ID)
+	detail, err := taskService.Detail(ctx, input.ID)
 	if err != nil {
 		return nil, TaskOutput{}, err
 	}
+	return textResult(s.detailText(ctx, input.Project, detail)), TaskOutput{Task: detail.Task}, nil
+}
 
-	// Include workflow context
-	text := formatTask(task)
-	projectPath, _ := s.resolveProjectPath(input.Project)
-	if projectPath != "" {
-		wfService, err := s.projectService.WorkflowServiceFor(projectPath)
-		if err == nil {
-			wc, err := wfService.GetContext(ctx, task)
-			if err == nil && len(wc.Phases) > 1 {
-				text += fmt.Sprintf("\n\nWorkflow: %s (phase %d/%d)", wc.CurrentPhase, wc.PhaseIndex+1, len(wc.Phases))
-				if wc.CurrentPrompt != "" {
-					text += fmt.Sprintf("\nPhase instruction: %s", wc.CurrentPrompt)
-				}
-				if wc.CurrentOutput != "" {
-					text += fmt.Sprintf("\nPhase output: record this phase's outcome under '## %s' in the description via task_update. task_advance is blocked until that section has content.", wc.CurrentOutput)
-				}
-				if wc.NextPhase != "" {
-					text += fmt.Sprintf("\nNext phase: %s", wc.NextPhase)
-				}
+// detailText renders a task together with its workflow context. A workflow that
+// cannot be read costs only its own lines.
+func (s *Server) detailText(ctx context.Context, project string, detail core.TaskDetail) string {
+	if path, err := s.resolveProjectPath(project); err == nil {
+		if wf, err := s.projectService.WorkflowServiceFor(path); err == nil {
+			if wc, err := wf.GetContext(ctx, detail.Task); err == nil && len(wc.Phases) > 1 {
+				detail.Workflow = &wc
 			}
 		}
 	}
-
-	return textResult(text), TaskOutput{Task: task}, nil
+	return render.Detail(detail)
 }
 
 func (s *Server) taskUpdate(ctx context.Context, req *mcp.CallToolRequest, input TaskUpdateInput) (*mcp.CallToolResult, TaskOutput, error) {
@@ -620,13 +677,31 @@ func (s *Server) taskUpdate(ctx context.Context, req *mcp.CallToolRequest, input
 	if input.Category != "" {
 		updateInput.Category = &input.Category
 	}
+	if input.Section != "" {
+		updateInput.Section = &core.SectionEdit{Heading: input.Section, Content: input.SectionContent}
+	} else if input.SectionContent != nil {
+		return nil, TaskOutput{}, fmt.Errorf("%w: section_content needs a section", core.ErrInvalidInput)
+	}
+	updateInput.ExpectedVersion = input.ExpectedVersion
+	updateInput.ClaimFor = s.sessionName(req)
 
 	task, err := taskService.Update(ctx, input.ID, updateInput)
 	if err != nil {
 		return nil, TaskOutput{}, err
 	}
+	text := fmt.Sprintf("Updated task #%d: %s [%s] (version %d)", task.ID, task.Title, task.Status, task.Version)
 
-	return textResult(fmt.Sprintf("Updated task #%d: %s [%s]", task.ID, task.Title, task.Status)), TaskOutput{Task: task}, nil
+	switch task.Status {
+	case core.StatusDone:
+		if input.Status != "" {
+			text += unblockedText(ctx, taskService, task.ID)
+		}
+	case core.StatusDoing:
+		if input.Status != "" {
+			text += s.claimWarning(req, task)
+		}
+	}
+	return textResult(text), TaskOutput{Task: task}, nil
 }
 
 func (s *Server) taskComplete(ctx context.Context, req *mcp.CallToolRequest, input TaskCompleteInput) (*mcp.CallToolResult, TaskOutput, error) {
@@ -640,7 +715,8 @@ func (s *Server) taskComplete(ctx context.Context, req *mcp.CallToolRequest, inp
 		return nil, TaskOutput{}, err
 	}
 
-	return textResult(fmt.Sprintf("Completed task #%d: %s", task.ID, task.Title)), TaskOutput{Task: task}, nil
+	text := fmt.Sprintf("Completed task #%d: %s", task.ID, task.Title) + unblockedText(ctx, taskService, task.ID)
+	return textResult(text), TaskOutput{Task: task}, nil
 }
 
 func (s *Server) taskDelete(ctx context.Context, req *mcp.CallToolRequest, input TaskDeleteInput) (*mcp.CallToolResult, DeleteOutput, error) {
@@ -854,10 +930,7 @@ func (s *Server) taskBulkUpdate(ctx context.Context, req *mcp.CallToolRequest, i
 		}
 	}
 
-	text := fmt.Sprintf("Updated %d/%d tasks.", updated, len(input.IDs))
-	if len(errors) > 0 {
-		text += fmt.Sprintf(" Errors: %d", len(errors))
-	}
+	text := fmt.Sprintf("Updated %d/%d tasks.", updated, len(input.IDs)) + errorLines(errors)
 	return textResult(text), BulkOutput{Updated: updated, Errors: errors}, nil
 }
 
@@ -878,7 +951,7 @@ func (s *Server) taskBulkComplete(ctx context.Context, req *mcp.CallToolRequest,
 		}
 	}
 
-	text := fmt.Sprintf("Completed %d/%d tasks.", updated, len(input.IDs))
+	text := fmt.Sprintf("Completed %d/%d tasks.", updated, len(input.IDs)) + errorLines(errors)
 	return textResult(text), BulkOutput{Updated: updated, Errors: errors}, nil
 }
 
@@ -1008,9 +1081,11 @@ func textResult(text string) *mcp.CallToolResult {
 	}
 }
 
-func formatTask(t core.Task) string {
-	data, _ := json.MarshalIndent(t, "", "  ")
-	return string(data)
+func errorLines(errors []string) string {
+	if len(errors) == 0 {
+		return ""
+	}
+	return "\nNot changed:\n- " + strings.Join(errors, "\n- ")
 }
 
 func (s *Server) taskSuggest(ctx context.Context, req *mcp.CallToolRequest, input TaskSuggestInput) (*mcp.CallToolResult, TaskSuggestOutput, error) {
@@ -1068,7 +1143,7 @@ func (s *Server) taskAdvance(ctx context.Context, req *mcp.CallToolRequest, inpu
 		return nil, TaskAdvanceOutput{}, err
 	}
 
-	result, err := wfService.Advance(ctx, input.ID)
+	result, err := wfService.AdvanceAs(ctx, input.ID, s.sessionName(req))
 	if err != nil {
 		return nil, TaskAdvanceOutput{}, err
 	}
@@ -1076,6 +1151,8 @@ func (s *Server) taskAdvance(ctx context.Context, req *mcp.CallToolRequest, inpu
 	text := fmt.Sprintf("Task #%d advanced: %s → %s", input.ID, result.PreviousPhase, result.CurrentPhase)
 	if result.IsComplete {
 		text += " (completed)"
+	} else {
+		text += s.claimWarning(req, result.Task)
 	}
 	if len(result.SuggestedSkills) > 0 {
 		text += fmt.Sprintf("\n\nSuggested skills for phase %q:\n", result.CurrentPhase)
@@ -1084,6 +1161,18 @@ func (s *Server) taskAdvance(ctx context.Context, req *mcp.CallToolRequest, inpu
 		}
 	}
 
+	for _, a := range result.ActionResults {
+		status := "passed"
+		if !a.Success {
+			status = "FAILED"
+		}
+		text += fmt.Sprintf("\n`%s` %s\n%s\n", a.Action, status, a.Output)
+	}
+
+	// The new phase's instruction is the point of advancing, so it comes along.
+	if wc, err := wfService.GetContext(ctx, result.Task); err == nil && !result.IsComplete {
+		text += "\n" + render.Workflow(wc)
+	}
 	return textResult(text), TaskAdvanceOutput{Result: result}, nil
 }
 

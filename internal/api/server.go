@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -11,12 +12,30 @@ import (
 	"github.com/tomas-chudjak/kleidi-task/internal/ui"
 )
 
-// NewRouter creates a chi router with all REST API routes.
-func NewRouter(projectService *core.ProjectService) http.Handler {
+// Access describes who can reach the server.
+type Access struct {
+	// Network is set when the server listens on more than this machine.
+	Network bool
+	// AllowedHosts are the names it answers to besides this machine. A server on
+	// the network answers to any name unless some are given.
+	AllowedHosts []string
+}
+
+// Exposed reports whether anyone but this machine may be calling, either
+// directly or through a reverse proxy that serves one of the allowed names.
+func (a Access) Exposed() bool {
+	return a.Network || slices.ContainsFunc(a.AllowedHosts, func(h string) bool { return !middleware.IsLoopback(h) })
+}
+
+// NewRouter creates a chi router with all REST API and UI routes.
+func NewRouter(projectService *core.ProjectService, access Access) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.Logger)
-	r.Use(middleware.CORS)
+	if !access.Network || len(access.AllowedHosts) > 0 {
+		r.Use(middleware.AllowedHosts(access.AllowedHosts))
+	}
+	r.Use(http.NewCrossOriginProtection().Handler)
 	r.Use(middleware.RequestID)
 	r.Use(middleware.BasicAuth(projectService.UserService()))
 
@@ -25,7 +44,7 @@ func NewRouter(projectService *core.ProjectService) http.Handler {
 	systemHandler := handlers.NewSystemHandler()
 
 	// UI routes (dashboard, project pages, static assets)
-	ui.MountRoutes(r, projectService)
+	ui.MountRoutes(r, projectService, middleware.TrustedCaller(access.Exposed()))
 
 	r.Route("/api/v1", func(r chi.Router) {
 		// System
@@ -46,6 +65,12 @@ func NewRouter(projectService *core.ProjectService) http.Handler {
 		r.Post("/projects/{slug}/tasks/{id}/complete", taskHandler.Complete)
 		r.Post("/projects/{slug}/tasks/{id}/split", taskHandler.Split)
 		r.Get("/projects/{slug}/tasks/{id}/children", taskHandler.Children)
+		r.Get("/projects/{slug}/next", taskHandler.Ready)
+		r.Post("/projects/{slug}/tasks/{id}/claim", taskHandler.Claim)
+		r.Get("/projects/{slug}/tasks/{id}/notes", taskHandler.Notes)
+		r.Post("/projects/{slug}/tasks/{id}/notes", taskHandler.AddNote)
+		r.Post("/projects/{slug}/tasks/{id}/dependencies", taskHandler.AddDependencies)
+		r.Delete("/projects/{slug}/tasks/{id}/dependencies/{depID}", taskHandler.RemoveDependency)
 		r.Post("/projects/{slug}/tasks/{id}/archive", taskHandler.Archive)
 		r.Post("/projects/{slug}/tasks/{id}/unarchive", taskHandler.Unarchive)
 	})

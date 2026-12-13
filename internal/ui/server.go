@@ -12,8 +12,9 @@ import (
 //go:embed static
 var staticFS embed.FS
 
-// MountRoutes adds UI routes to the given chi router.
-func MountRoutes(r chi.Router, projectService *core.ProjectService) {
+// MountRoutes adds UI routes to the given chi router. trusted guards the routes
+// that configure commands to run on this machine.
+func MountRoutes(r chi.Router, projectService *core.ProjectService, trusted func(http.Handler) http.Handler) {
 	h := &UIHandler{projectService: projectService}
 
 	// Static assets
@@ -39,11 +40,11 @@ func MountRoutes(r chi.Router, projectService *core.ProjectService) {
 	r.Post("/p/{slug}/tasks/bulk", h.BulkAction)
 	r.Delete("/p/{slug}/tasks/{id}", h.DeleteTask)
 	r.Patch("/p/{slug}/tasks/{id}/field", h.UpdateTaskField)
-	r.Get("/p/{slug}/tasks/{id}/delete", h.DeleteTaskRedirect)
-	r.Get("/p/{slug}/tasks/{id}/advance", h.AdvanceTask)
+	r.Post("/p/{slug}/tasks/{id}/delete", h.DeleteTaskRedirect)
+	r.Post("/p/{slug}/tasks/{id}/advance", h.AdvanceTask)
 	r.Get("/p/{slug}/tasks/{id}/history", h.TaskHistory)
-	r.Get("/p/{slug}/tasks/{id}/archive", h.ArchiveTaskRedirect)
-	r.Get("/p/{slug}/tasks/{id}/unarchive", h.UnarchiveTaskRedirect)
+	r.Post("/p/{slug}/tasks/{id}/archive", h.ArchiveTaskRedirect)
+	r.Post("/p/{slug}/tasks/{id}/unarchive", h.UnarchiveTaskRedirect)
 
 	// Export
 	r.Get("/p/{slug}/export", h.ExportTasks)
@@ -52,7 +53,7 @@ func MountRoutes(r chi.Router, projectService *core.ProjectService) {
 	r.Post("/p/{slug}/settings/config", h.SaveConfig)
 
 	// Hooks
-	r.Post("/p/{slug}/hooks", h.CreateHook)
+	r.With(trusted).Post("/p/{slug}/hooks", h.CreateHook)
 	r.Delete("/p/{slug}/hooks/{hookID}", h.DeleteHook)
 
 	// Workflows
@@ -67,7 +68,7 @@ func MountRoutes(r chi.Router, projectService *core.ProjectService) {
 	r.Post("/p/{slug}/templates", h.CreateTemplate)
 	r.Patch("/p/{slug}/templates/{tplID}", h.UpdateTemplate)
 	r.Delete("/p/{slug}/templates/{tplID}", h.DeleteTemplate)
-	r.Get("/p/{slug}/templates/{tplID}/delete", h.DeleteTemplateRedirect)
+	r.Post("/p/{slug}/templates/{tplID}/delete", h.DeleteTemplateRedirect)
 
 	// Category management
 	r.Get("/p/{slug}/categories", h.ListCategories)

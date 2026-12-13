@@ -43,12 +43,13 @@ var showCmd = &cobra.Command{
 			return err
 		}
 
-		task, err := taskService.Get(cmd.Context(), id)
+		detail, err := taskService.Detail(cmd.Context(), id)
 		if err != nil {
 			return err
 		}
 
-		printTaskDetail(task)
+		printTaskDetail(detail.Task)
+		printTaskRelations(detail)
 		return nil
 	},
 }

@@ -30,13 +30,13 @@ WHERE is_archived = 0
 
 -- name: UpdateTask :one
 UPDATE tasks
-SET title = ?, description = ?, status = ?, type = ?, priority = ?, category = ?, metadata = ?
+SET title = ?, description = ?, status = ?, type = ?, priority = ?, category = ?, metadata = ?, phase = ?
 WHERE id = ?
 RETURNING *;
 
 -- name: CompleteTask :one
 UPDATE tasks
-SET status = 'done'
+SET status = 'done', phase = ?
 WHERE id = ?
 RETURNING *;
 

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tomas-chudjak/kleidi-task/internal/db/generated"
 )
@@ -19,6 +21,8 @@ type TaskService struct {
 	hooks     *HookService
 	templates *TemplateService
 	config    *ConfigService
+	// customTypes are the types the config file adds to those with a workflow.
+	customTypes []string
 }
 
 // NewTaskService creates a new TaskService with the given database connection.
@@ -113,24 +117,43 @@ func (s *TaskService) applyTemplate(ctx context.Context, input *CreateTaskInput)
 	return nil
 }
 
-// Create creates a new task.
-func (s *TaskService) Create(ctx context.Context, input CreateTaskInput) (Task, error) {
-	if input.Title == "" {
-		return Task{}, fmt.Errorf("%w: title is required", ErrInvalidInput)
+// inTx runs fn in one transaction that holds the write lock from the start, so
+// whatever fn reads is still true when it writes. fn must only use q: a query
+// through the service would go to another connection and wait for this one.
+func (s *TaskService) inTx(ctx context.Context, fn func(q *generated.Queries) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("starting transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if err := fn(s.queries.WithTx(tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing transaction: %w", err)
+	}
+	return nil
+}
+
+// prepareCreate validates the input and resolves it into insert parameters.
+func (s *TaskService) prepareCreate(ctx context.Context, input CreateTaskInput) (generated.CreateTaskParams, error) {
+	if strings.TrimSpace(input.Title) == "" {
+		return generated.CreateTaskParams{}, fmt.Errorf("%w: title is required", ErrInvalidInput)
 	}
 	if input.Source == "" {
-		return Task{}, fmt.Errorf("%w: source is required", ErrInvalidInput)
+		return generated.CreateTaskParams{}, fmt.Errorf("%w: source is required", ErrInvalidInput)
 	}
-
 	if input.Type == "" {
 		input.Type = TypeTask
 	}
-
+	if err := s.validateType(ctx, s.queries, input.Type); err != nil {
+		return generated.CreateTaskParams{}, err
+	}
 	if err := s.applyTemplate(ctx, &input); err != nil {
-		return Task{}, err
+		return generated.CreateTaskParams{}, err
 	}
 
-	row, err := s.queries.CreateTask(ctx, generated.CreateTaskParams{
+	return generated.CreateTaskParams{
 		Type:        string(input.Type),
 		Title:       input.Title,
 		Description: toNullString(input.Description),
@@ -140,7 +163,16 @@ func (s *TaskService) Create(ctx context.Context, input CreateTaskInput) (Task, 
 		CreatedBy:   userIDFromContext(ctx),
 		Category:    toNullString(input.Category),
 		Metadata:    serializeMetadata(input.ConversationID, input.SessionID),
-	})
+	}, nil
+}
+
+// Create creates a new task.
+func (s *TaskService) Create(ctx context.Context, input CreateTaskInput) (Task, error) {
+	params, err := s.prepareCreate(ctx, input)
+	if err != nil {
+		return Task{}, err
+	}
+	row, err := s.queries.CreateTask(ctx, params)
 	if err != nil {
 		return Task{}, fmt.Errorf("creating task: %w", err)
 	}
@@ -160,7 +192,12 @@ func (s *TaskService) Get(ctx context.Context, id int64) (Task, error) {
 		return Task{}, fmt.Errorf("getting task %d: %w", id, err)
 	}
 	tasks := []Task{taskFromRow(row)}
-	s.attachChildProgress(ctx, tasks)
+	s.attachRelations(ctx, tasks)
+	revisions, err := s.queries.CountRevisions(ctx, id)
+	if err != nil {
+		return Task{}, fmt.Errorf("reading version of task %d: %w", id, err)
+	}
+	tasks[0].Version = revisions + 1
 	return tasks[0], nil
 }
 
@@ -187,6 +224,7 @@ func (s *TaskService) ListWithCount(ctx context.Context, filter ListTasksFilter)
 	countParams := generated.CountTasksFilteredParams{
 		Status:        params.Status,
 		Type:          params.Type,
+		Category:      params.Category,
 		MinPriority:   params.MinPriority,
 		CreatedAfter:  params.CreatedAfter,
 		CreatedBefore: params.CreatedBefore,
@@ -206,7 +244,7 @@ func (s *TaskService) ListWithCount(ctx context.Context, filter ListTasksFilter)
 	for i, row := range rows {
 		tasks[i] = taskFromRow(row)
 	}
-	s.attachChildProgress(ctx, tasks)
+	s.attachRelations(ctx, tasks)
 
 	totalPages := (total + filter.Limit - 1) / filter.Limit
 	page := filter.Offset/filter.Limit + 1
@@ -247,78 +285,223 @@ func (s *TaskService) buildFilterParams(filter ListTasksFilter) generated.ListTa
 	return params
 }
 
-// Update updates an existing task with partial input.
+// Update updates an existing task with partial input. A status change made here
+// follows the same rules as Complete: there is no way around an open child, and
+// the workflow phase moves along with the status.
 func (s *TaskService) Update(ctx context.Context, id int64, input UpdateTaskInput) (Task, error) {
-	existing, err := s.queries.GetTask(ctx, id)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return Task{}, fmt.Errorf("task %d: %w", id, ErrNotFound)
-		}
-		return Task{}, fmt.Errorf("getting task %d: %w", id, err)
+	if input.Description != nil && input.Section != nil {
+		return Task{}, fmt.Errorf("%w: pass either a description or a section, not both", ErrInvalidInput)
 	}
-
-	params := generated.UpdateTaskParams{
-		ID:          id,
-		Title:       existing.Title,
-		Description: existing.Description,
-		Status:      existing.Status,
-		Type:        existing.Type,
-		Priority:    existing.Priority,
-		Category:    existing.Category,
-		Metadata:    existing.Metadata,
-	}
-
-	if input.Title != nil {
-		params.Title = *input.Title
-	}
-	if input.Description != nil {
-		params.Description = toNullString(*input.Description)
+	if input.Title != nil && strings.TrimSpace(*input.Title) == "" {
+		return Task{}, fmt.Errorf("%w: title cannot be empty", ErrInvalidInput)
 	}
 	if input.Status != nil {
-		params.Status = string(*input.Status)
-	}
-	if input.Type != nil {
-		params.Type = string(*input.Type)
-	}
-	if input.Priority != nil {
-		params.Priority = *input.Priority
-	}
-	if input.Category != nil {
-		params.Category = toNullString(*input.Category)
+		if err := validateStatus(*input.Status); err != nil {
+			return Task{}, err
+		}
 	}
 
-	row, err := s.queries.UpdateTask(ctx, params)
+	var completed bool
+	err := s.inTx(ctx, func(q *generated.Queries) error {
+		existing, err := getTaskRow(ctx, q, id)
+		if err != nil {
+			return err
+		}
+
+		if input.ExpectedVersion != nil {
+			revisions, err := q.CountRevisions(ctx, id)
+			if err != nil {
+				return fmt.Errorf("reading version of task %d: %w", id, err)
+			}
+			if current := revisions + 1; current != *input.ExpectedVersion {
+				return fmt.Errorf("%w: task #%d is at version %d, not %d — someone changed its text; read it again and reapply your change",
+					ErrConflict, id, current, *input.ExpectedVersion)
+			}
+		}
+
+		params := generated.UpdateTaskParams{
+			ID:          id,
+			Title:       existing.Title,
+			Description: existing.Description,
+			Status:      existing.Status,
+			Type:        existing.Type,
+			Priority:    existing.Priority,
+			Category:    existing.Category,
+			Metadata:    existing.Metadata,
+			Phase:       existing.Phase,
+		}
+		if input.Title != nil {
+			params.Title = *input.Title
+		}
+		if input.Description != nil {
+			params.Description = toNullString(*input.Description)
+		}
+		if input.Section != nil {
+			heading := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(input.Section.Heading), "#"))
+			if heading == "" || strings.ContainsAny(heading, "\r\n") {
+				return fmt.Errorf("%w: section needs a one-line heading", ErrInvalidInput)
+			}
+			if input.Section.Content == nil {
+				return fmt.Errorf("%w: no content given for section %q — pass an empty text to clear it on purpose", ErrInvalidInput, heading)
+			}
+			params.Description = toNullString(UpsertSection(existing.Description.String, heading, *input.Section.Content))
+		}
+		if input.Status != nil {
+			params.Status = string(*input.Status)
+		}
+		if input.Type != nil && string(*input.Type) != existing.Type {
+			if err := s.validateType(ctx, q, *input.Type); err != nil {
+				return err
+			}
+			params.Type = string(*input.Type)
+		}
+		if input.Priority != nil {
+			params.Priority = *input.Priority
+		}
+		if input.Category != nil {
+			params.Category = toNullString(*input.Category)
+		}
+
+		if params.Status != existing.Status || params.Type != existing.Type {
+			params.Phase, err = phaseFor(ctx, q, params.Type, TaskStatus(params.Status), existing.Phase.String)
+			if err != nil {
+				return err
+			}
+		}
+		completed = params.Status == string(StatusDone) && existing.Status != string(StatusDone)
+		if completed {
+			if err := requireNoOpenChildren(ctx, q, id); err != nil {
+				return err
+			}
+		}
+		if params.Status != string(StatusDoing) {
+			if err := q.DeleteClaim(ctx, id); err != nil {
+				return fmt.Errorf("releasing claim: %w", err)
+			}
+		} else if input.Status != nil {
+			// Before the update, which would count as activity of the current owner.
+			if err := claimIfFree(ctx, q, existing, input.ClaimFor); err != nil {
+				return err
+			}
+		}
+
+		if _, err := q.UpdateTask(ctx, params); err != nil {
+			return fmt.Errorf("updating task %d: %w", id, err)
+		}
+		return nil
+	})
 	if err != nil {
-		return Task{}, fmt.Errorf("updating task %d: %w", id, err)
+		return Task{}, err
 	}
 
-	task := taskFromRow(row)
+	// Read again: triggers set the timestamps after the update returned.
+	task, err := s.Get(ctx, id)
+	if err != nil {
+		return Task{}, err
+	}
 	s.fireHook(EventTaskUpdate, task)
+	if completed {
+		s.fireHook(EventTaskComplete, task)
+	}
 	return task, nil
 }
 
 // Complete marks a task as done.
 func (s *TaskService) Complete(ctx context.Context, id int64) (Task, error) {
-	// A parent is done when its children are. Completing it early would hide
-	// open work behind a finished-looking row.
-	open, err := s.OpenChildCount(ctx, id)
-	if err == nil && open > 0 {
-		return Task{}, fmt.Errorf("%w (#%d has %d open) — complete them first", ErrHasOpenChildren, id, open)
+	err := s.inTx(ctx, func(q *generated.Queries) error {
+		existing, err := getTaskRow(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if err := requireNoOpenChildren(ctx, q, id); err != nil {
+			return err
+		}
+		phase, err := phaseFor(ctx, q, existing.Type, StatusDone, existing.Phase.String)
+		if err != nil {
+			return err
+		}
+		if _, err := q.CompleteTask(ctx, generated.CompleteTaskParams{Phase: phase, ID: id}); err != nil {
+			return fmt.Errorf("completing task %d: %w", id, err)
+		}
+		return q.DeleteClaim(ctx, id)
+	})
+	if err != nil {
+		return Task{}, err
 	}
 
-	row, err := s.queries.CompleteTask(ctx, id)
+	task, err := s.Get(ctx, id)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return Task{}, fmt.Errorf("task %d: %w", id, ErrNotFound)
-		}
-		return Task{}, fmt.Errorf("completing task %d: %w", id, err)
+		return Task{}, err
 	}
-	task := taskFromRow(row)
 	s.fireHook(EventTaskComplete, task)
 	return task, nil
 }
 
-// Delete permanently removes a task.
+// requireNoOpenChildren rejects completing a parent early. A parent is done when
+// its children are; finishing it sooner would hide open work behind a
+// finished-looking row.
+func requireNoOpenChildren(ctx context.Context, q *generated.Queries, id int64) error {
+	open, err := q.CountOpenChildren(ctx, sql.NullInt64{Int64: id, Valid: true})
+	if err != nil {
+		return fmt.Errorf("counting children of task %d: %w", id, err)
+	}
+	if open > 0 {
+		return fmt.Errorf("%w (#%d has %d open) — complete them first", ErrHasOpenChildren, id, open)
+	}
+	return nil
+}
+
+func getTaskRow(ctx context.Context, q *generated.Queries, id int64) (generated.Task, error) {
+	row, err := q.GetTask(ctx, id)
+	if err == sql.ErrNoRows {
+		return generated.Task{}, fmt.Errorf("task %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return generated.Task{}, fmt.Errorf("getting task %d: %w", id, err)
+	}
+	return row, nil
+}
+
+func validateStatus(status TaskStatus) error {
+	switch status {
+	case StatusTodo, StatusDoing, StatusDone:
+		return nil
+	}
+	return fmt.Errorf("%w: unknown status %q (want todo, doing or done; a task waiting for another one is expressed as a dependency)", ErrInvalidInput, status)
+}
+
+// validateType accepts the types that have a workflow: the built-in ones and
+// any custom type the project defined.
+func (s *TaskService) validateType(ctx context.Context, q *generated.Queries, taskType TaskType) error {
+	_, err := q.GetWorkflow(ctx, string(taskType))
+	if err == nil {
+		return nil
+	}
+	if err != sql.ErrNoRows {
+		return fmt.Errorf("checking task type: %w", err)
+	}
+	if slices.Contains(s.customTypes, string(taskType)) {
+		return nil
+	}
+	known := slices.Clone(s.customTypes)
+	if rows, err := q.ListWorkflows(ctx); err == nil {
+		for _, r := range rows {
+			known = append(known, r.TaskType)
+		}
+	}
+	return fmt.Errorf("%w: unknown task type %q (this project has: %s)", ErrInvalidInput, taskType, strings.Join(known, ", "))
+}
+
+// phaseFor returns the phase to store for a status, see phaseForStatus.
+func phaseFor(ctx context.Context, q *generated.Queries, taskType string, status TaskStatus, current string) (sql.NullString, error) {
+	wf, err := workflowDef(ctx, q, taskType)
+	if err != nil {
+		return sql.NullString{}, err
+	}
+	return toNullString(phaseForStatus(wf.Phases, status, current)), nil
+}
+
+// Delete removes a task and its children. They can be brought back with Restore.
 func (s *TaskService) Delete(ctx context.Context, id int64) error {
 	// Get the task first for hook data
 	taskRow, err := s.queries.GetTask(ctx, id)
@@ -396,8 +579,14 @@ func (s *TaskService) ExtendedStats(ctx context.Context) (ExtendedStats, error) 
 	}, nil
 }
 
-// Search performs full-text search across task titles and descriptions.
+// Search performs full-text search across task titles and descriptions, then
+// adds tasks whose notes contain the query.
+//
+// The query is tried as FTS5 syntax first, so operators and prefixes work. Plain
+// text is often not valid FTS5 — "auth-flow", "api/v1", "C++" — and is then
+// searched word by word instead.
 func (s *TaskService) Search(ctx context.Context, query string, limit int64) ([]Task, error) {
+	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, fmt.Errorf("%w: search query is required", ErrInvalidInput)
 	}
@@ -405,35 +594,80 @@ func (s *TaskService) Search(ctx context.Context, query string, limit int64) ([]
 		limit = 20
 	}
 
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT tasks.id, tasks.type, tasks.title, tasks.description, tasks.status,
-		        tasks.created_at, tasks.updated_at, tasks.completed_at,
-		        tasks.created_by, tasks.assigned_to, tasks.priority, tasks.source, tasks.metadata,
-		        tasks.category, tasks.is_archived
-		 FROM tasks
-		 JOIN tasks_fts ON tasks.id = tasks_fts.rowid
-		 WHERE tasks_fts MATCH ? AND tasks.is_archived = 0
-		 ORDER BY rank
-		 LIMIT ?`, query, limit)
+	ids, err := s.matchIDs(ctx, query, limit)
 	if err != nil {
-		return nil, fmt.Errorf("searching tasks: %w", err)
+		quoted := quoteFTS(query)
+		if quoted == "" {
+			ids = nil
+		} else if ids, err = s.matchIDs(ctx, quoted, limit); err != nil {
+			return nil, fmt.Errorf("searching tasks: %w", err)
+		}
 	}
-	defer rows.Close()
 
-	var tasks []Task
-	for rows.Next() {
-		var row generated.Task
-		if err := rows.Scan(
-			&row.ID, &row.Type, &row.Title, &row.Description, &row.Status,
-			&row.CreatedAt, &row.UpdatedAt, &row.CompletedAt,
-			&row.CreatedBy, &row.AssignedTo, &row.Priority, &row.Source, &row.Metadata,
-			&row.Category, &row.IsArchived,
-		); err != nil {
-			return nil, fmt.Errorf("scanning search result: %w", err)
+	noteIDs, err := s.queryIDs(ctx,
+		`SELECT DISTINCT n.task_id FROM task_notes n
+		 JOIN tasks t ON t.id = n.task_id
+		 WHERE t.is_archived = 0 AND instr(lower(n.body), lower(?)) > 0
+		 ORDER BY n.task_id DESC LIMIT ?`, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("searching notes: %w", err)
+	}
+
+	seen := make(map[int64]bool)
+	tasks := []Task{}
+	for _, id := range append(ids, noteIDs...) {
+		if seen[id] || int64(len(tasks)) >= limit {
+			continue
+		}
+		seen[id] = true
+		row, err := s.queries.GetTask(ctx, id)
+		if err == sql.ErrNoRows {
+			continue // deleted since the index was read
+		}
+		if err != nil {
+			return nil, fmt.Errorf("loading search result %d: %w", id, err)
 		}
 		tasks = append(tasks, taskFromRow(row))
 	}
+	s.attachRelations(ctx, tasks)
 	return tasks, nil
+}
+
+func (s *TaskService) matchIDs(ctx context.Context, match string, limit int64) ([]int64, error) {
+	return s.queryIDs(ctx,
+		`SELECT tasks.id FROM tasks
+		 JOIN tasks_fts ON tasks.id = tasks_fts.rowid
+		 WHERE tasks_fts MATCH ? AND tasks.is_archived = 0
+		 ORDER BY rank LIMIT ?`, match, limit)
+}
+
+func (s *TaskService) queryIDs(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// quoteFTS turns free text into an FTS5 query that matches all its words.
+// Words without a letter or digit are dropped: FTS5 does not index them.
+func quoteFTS(query string) string {
+	var words []string
+	for _, w := range strings.Fields(query) {
+		if strings.ContainsFunc(w, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			words = append(words, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // Archive marks a completed task as archived.

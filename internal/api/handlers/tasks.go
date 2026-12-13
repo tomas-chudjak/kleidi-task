@@ -169,13 +169,21 @@ func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Status      *string `json:"status"`
 		Type        *string `json:"type"`
 		Priority    *int64  `json:"priority"`
+		Category    *string `json:"category"`
+
+		Section         *core.SectionEdit `json:"section"`
+		ExpectedVersion *int64            `json:"expected_version"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		respondError(w, fmt.Errorf("%w: invalid JSON body", core.ErrInvalidInput))
 		return
 	}
 
-	updateInput := core.UpdateTaskInput{}
+	updateInput := core.UpdateTaskInput{
+		Category:        input.Category,
+		Section:         input.Section,
+		ExpectedVersion: input.ExpectedVersion,
+	}
 	if input.Title != nil {
 		updateInput.Title = input.Title
 	}
@@ -352,4 +360,140 @@ func (h *TaskHandler) Children(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respondJSON(w, http.StatusOK, children)
+}
+
+// taskRequest resolves the service and task ID from the URL. On failure it has
+// already written the response and returns ok=false.
+func (h *TaskHandler) taskRequest(w http.ResponseWriter, r *http.Request) (svc *core.TaskService, id int64, ok bool) {
+	svc, err := h.taskServiceForSlug(chi.URLParam(r, "slug"))
+	if err == nil {
+		id, err = h.parseID(r)
+	}
+	if err != nil {
+		respondError(w, err)
+		return nil, 0, false
+	}
+	return svc, id, true
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, into any) bool {
+	if err := json.NewDecoder(r.Body).Decode(into); err != nil {
+		respondError(w, fmt.Errorf("%w: %v", core.ErrInvalidInput, err))
+		return false
+	}
+	return true
+}
+
+// Ready lists the tasks that can be started now, best first.
+func (h *TaskHandler) Ready(w http.ResponseWriter, r *http.Request) {
+	svc, err := h.taskServiceForSlug(chi.URLParam(r, "slug"))
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	q := r.URL.Query()
+	tasks, err := svc.Ready(r.Context(), 10, core.ClaimOptions{Type: q.Get("type"), Category: q.Get("category")})
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	respondJSON(w, http.StatusOK, tasks)
+}
+
+// Claim assigns a task to a session and moves it to doing.
+func (h *TaskHandler) Claim(w http.ResponseWriter, r *http.Request) {
+	svc, id, ok := h.taskRequest(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Owner string `json:"owner"`
+		Force bool   `json:"force"`
+	}
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	task, err := svc.Claim(r.Context(), id, core.ClaimOptions{Owner: input.Owner, Force: input.Force})
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	respondJSON(w, http.StatusOK, task)
+}
+
+// Notes lists a task's work log, oldest first.
+func (h *TaskHandler) Notes(w http.ResponseWriter, r *http.Request) {
+	svc, id, ok := h.taskRequest(w, r)
+	if !ok {
+		return
+	}
+	notes, err := svc.Notes(r.Context(), id)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	respondJSON(w, http.StatusOK, notes)
+}
+
+// AddNote appends an entry to a task's work log.
+func (h *TaskHandler) AddNote(w http.ResponseWriter, r *http.Request) {
+	svc, id, ok := h.taskRequest(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Author string `json:"author"`
+		Body   string `json:"body"`
+	}
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	if u, ok := core.UserFromContext(r.Context()); ok {
+		input.Author = u.Username
+	}
+	note, err := svc.AddNote(r.Context(), id, input.Author, input.Body)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	respondJSON(w, http.StatusCreated, note)
+}
+
+// AddDependencies makes a task wait for others.
+func (h *TaskHandler) AddDependencies(w http.ResponseWriter, r *http.Request) {
+	svc, id, ok := h.taskRequest(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		DependsOn []int64 `json:"depends_on"`
+	}
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	task, err := svc.AddDependencies(r.Context(), id, input.DependsOn)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	respondJSON(w, http.StatusOK, task)
+}
+
+// RemoveDependency removes one dependency from a task.
+func (h *TaskHandler) RemoveDependency(w http.ResponseWriter, r *http.Request) {
+	svc, id, ok := h.taskRequest(w, r)
+	if !ok {
+		return
+	}
+	dep, err := strconv.ParseInt(chi.URLParam(r, "depID"), 10, 64)
+	if err != nil {
+		respondError(w, fmt.Errorf("%w: invalid dependency ID", core.ErrInvalidInput))
+		return
+	}
+	task, err := svc.RemoveDependencies(r.Context(), id, []int64{dep})
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	respondJSON(w, http.StatusOK, task)
 }

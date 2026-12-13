@@ -28,7 +28,7 @@ Hooks are stored in `.tasks/hooks.json` per project:
 }
 ```
 
-You can edit this file directly, or manage hooks via the Settings UI.
+You can edit this file directly, or manage hooks via the Settings UI. When `klt serve` listens on a network address, the UI only creates hooks once a user account exists (see [authentication.md](authentication.md)), because a hook runs a shell command.
 
 ## Events
 
@@ -37,7 +37,7 @@ You can edit this file directly, or manage hooks via the Settings UI.
 | `task.create` | A new task is created (CLI, MCP, UI, or API) |
 | `task.update` | A task is modified (title, status, type, priority, etc.) |
 | `task.complete` | A task is marked as done |
-| `task.delete` | A task is permanently deleted |
+| `task.delete` | A task is deleted |
 | `task.archive` | A completed task is archived |
 
 Multiple hooks can be registered for the same event. All matching hooks run in parallel.

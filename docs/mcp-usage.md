@@ -26,6 +26,10 @@ claude mcp add kleidi-task -- klt mcp
 
 ## Available Tools
 
+Every tool returns text only. `task_get` includes the notes, dependencies, children and the instruction for the current workflow phase.
+
+In a linked git worktree the tools use the task database of the main checkout.
+
 ### Projects
 
 #### `project_current`
@@ -128,6 +132,8 @@ Update an existing task's fields. Only provided fields are changed.
 | `status`      | string  | No       | `todo` / `doing` / `done`            |
 | `type`        | string  | No       | `task` / `bug` / `feature` / `hotfix` |
 | `priority`    | integer | No       | New priority                          |
+| `section`, `section_content` | string | No | Replace one section of the description |
+| `expected_version` | integer | No  | Version from `task_get`; rejected if the text changed since |
 
 **Examples:**
 - "Start working on task #3" → `task_update(id=3, status="doing")`
@@ -148,8 +154,35 @@ Mark a task as done.
 
 ---
 
+#### `task_next`
+Find the next task to work on: highest priority, not blocked, not taken. `claim=true` takes it in the same step. Optional `type` and `category` filters.
+
+**Example:** "What should I do next?"
+
+---
+
+#### `task_claim`
+Take task `id` for this session and move it to doing. Refused while the task is blocked or another session has been active on it in the last 2 hours; `force=true` overrides that.
+
+---
+
+#### `task_note`
+Append `note` to the work log of task `id`. Use it for progress, decisions and what is left; it is the handover to the next session.
+
+---
+
+#### `task_depend`
+Make task `id` wait for the tasks in `add`, or stop waiting for those in `remove`.
+
+---
+
+#### `project_overview`
+Unfinished work across all registered projects.
+
+---
+
 #### `task_delete`
-Permanently delete a task.
+Delete a task and its children. `klt restore <id>` in the terminal brings them back.
 
 | Parameter | Type    | Required | Description                 |
 |-----------|---------|----------|-----------------------------|
@@ -185,7 +218,7 @@ Claude will create a task in the current project without interrupting the conver
 ### Cross-project overview
 > "List all my projects and their stats"
 
-Claude will call `project_list()` then `project_stats()` for each project.
+Claude will call `project_overview()`.
 
 ## Natural Language Tips
 

@@ -155,6 +155,7 @@ templ ArchiveRow(task core.Task, slug string, workflows []core.WorkflowDef) {
 		<div class="klt-task-actions">
 			<a
 				href={ templ.SafeURL(fmt.Sprintf("/p/%s/tasks/%d/unarchive", slug, task.ID)) }
+				data-post
 				class="klt-btn-archive"
 				title="Unarchive (restore to done)"
 			>
@@ -162,6 +163,7 @@ templ ArchiveRow(task core.Task, slug string, workflows []core.WorkflowDef) {
 			</a>
 			<a
 				href={ templ.SafeURL(fmt.Sprintf("/p/%s/tasks/%d/delete", slug, task.ID)) }
+				data-post
 				class="klt-btn-delete"
 				onclick="return confirm('Permanently delete this task?')"
 				title="Delete permanently"

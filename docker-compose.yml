@@ -2,7 +2,8 @@ services:
   klt:
     build: .
     ports:
-      - "7842:7842"
+      # Only this machine. Add a user (klt user add) before publishing it wider.
+      - "127.0.0.1:7842:7842"
     volumes:
       - klt-data:/data
     restart: unless-stopped

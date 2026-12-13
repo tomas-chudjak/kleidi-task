@@ -21,7 +21,7 @@ func respondError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case errors.Is(err, core.ErrProjectNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, core.ErrAlreadyExists):
+	case errors.Is(err, core.ErrAlreadyExists), errors.Is(err, core.ErrConflict):
 		status = http.StatusConflict
 	case errors.Is(err, core.ErrInvalidInput):
 		status = http.StatusBadRequest

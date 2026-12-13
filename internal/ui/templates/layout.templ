@@ -133,7 +133,7 @@ templ layoutScripts() {
 			},
 			exec: function(slug, action, value) {
 				if (selected.size === 0) return;
-				if (action === 'delete' && !confirm('Delete ' + selected.size + ' task(s)? This cannot be undone.')) return;
+				if (action === 'delete' && !confirm('Delete ' + selected.size + ' task(s)? They can be brought back with: klt restore')) return;
 				var ids = Array.from(selected);
 				var body = { action: action, ids: ids };
 				if (value) body.value = value;
@@ -142,15 +142,35 @@ templ layoutScripts() {
 					headers: { 'Content-Type': 'application/json' },
 					body: JSON.stringify(body)
 				}).then(function(resp) {
-					if (resp.ok) {
-						selected.clear();
-						// Reload the page to get fresh state
-						window.location.reload();
-					}
+					if (resp.ok) return '';
+					return resp.text();
+				}).then(function(problems) {
+					if (problems) alert('Some tasks were not changed:\n\n' + problems);
+					selected.clear();
+					// Reload the page to get fresh state
+					window.location.reload();
 				});
 			}
 		};
 	})();
+	// Links that change data carry data-post: they are sent as POST, because a GET
+	// can be triggered by a prefetch or by any other website.
+	document.addEventListener('click', function(e) {
+		var link = e.target.closest('a[data-post]');
+		if (!link || e.defaultPrevented) return;
+		e.preventDefault();
+		var form = document.createElement('form');
+		form.method = 'post';
+		form.action = link.href;
+		document.body.appendChild(form);
+		form.submit();
+	});
+	// htmx leaves the page as it is when a change is refused, so the field would
+	// keep showing a value that was never stored.
+	document.body.addEventListener('htmx:responseError', function(e) {
+		alert('Not saved. ' + e.detail.xhr.responseText);
+		window.location.reload();
+	});
 	// Reset checkboxes after HTMX swaps on #task-list
 	document.body.addEventListener('htmx:afterSwap', function(e) {
 		if (e.detail.target && e.detail.target.id === 'task-list') {
@@ -264,7 +284,7 @@ templ layoutScripts() {
 					e.preventDefault();
 					var row = current();
 					var archiveLink = row ? row.querySelector('.klt-btn-archive') : null;
-					if (archiveLink) window.location.href = archiveLink.href;
+					if (archiveLink) archiveLink.click();
 					break;
 				case 'n':
 					e.preventDefault();
