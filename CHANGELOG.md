@@ -6,6 +6,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+After upgrading, restart running MCP clients. Processes of an older version keep working, but
+show roadmap items as ordinary tasks. The database schema does not change.
+
 ### Added
 
 - Roadmap: high-level goals and ideas above the task list, in the terminal, over MCP and in the web UI.
