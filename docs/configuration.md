@@ -60,4 +60,3 @@ See [workflows.md](workflows.md) for details.
 | `~/.tasks/config.json` | Global configuration |
 | `<project>/.tasks/tasks.db` | Project task database |
 | `<project>/.tasks/config.json` | Project configuration |
-| `<project>/.tasks/hooks.json` | Project script hooks |

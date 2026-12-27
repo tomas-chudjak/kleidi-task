@@ -89,9 +89,6 @@ func (s *TaskService) Split(ctx context.Context, parentID int64, children []Chil
 		return nil, err
 	}
 
-	for _, child := range created {
-		s.fireHook(EventTaskCreate, child)
-	}
 	return created, nil
 }
 

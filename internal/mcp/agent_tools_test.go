@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,9 +62,6 @@ func TestMCPAgentSeesInstructionsAndRelations(t *testing.T) {
 	if text, _ := call("task_complete", map[string]any{"id": 1}); !strings.Contains(text, "Now unblocked:\n- #2 second") {
 		t.Errorf("task_complete: %s", text)
 	}
-	if text, _ := call("task_bulk_complete", map[string]any{"ids": []int{2, 99}}); !strings.Contains(text, "#99") {
-		t.Errorf("bulk errors should be visible: %s", text)
-	}
 }
 
 func TestMCPTemplateRulesReachTheAgent(t *testing.T) {
@@ -84,5 +82,31 @@ func TestMCPListStaysSmall(t *testing.T) {
 	}
 	if text, _ := call("task_list", map[string]any{}); len(text) > 5000 {
 		t.Errorf("a page of 50 tasks costs %d bytes", len(text))
+	}
+}
+
+// Every session pays for the definitions of all tools, so adding one is a
+// decision and not a side effect.
+func TestMCPToolSet(t *testing.T) {
+	session, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	res, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, tool := range res.Tools {
+		got = append(got, tool.Name)
+	}
+	slices.Sort(got)
+	want := []string{
+		"category_create", "category_list",
+		"project_backup", "project_current", "project_list", "project_overview", "project_stats",
+		"task_advance", "task_claim", "task_complete", "task_create", "task_delete", "task_depend",
+		"task_get", "task_history", "task_list", "task_next", "task_note", "task_review",
+		"task_search", "task_split", "task_update", "template_get",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("tools:\n got %v\nwant %v", got, want)
 	}
 }

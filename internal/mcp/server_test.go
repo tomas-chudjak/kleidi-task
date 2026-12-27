@@ -41,7 +41,6 @@ func setupTestServer(t *testing.T) (*mcp.ClientSession, string, func()) {
 		projectService: projectService,
 	}
 	s.registerTools()
-	s.registerResources()
 
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()

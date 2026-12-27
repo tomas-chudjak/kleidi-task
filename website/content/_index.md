@@ -67,7 +67,7 @@ layout: hextra-home
   >}}
   {{< hextra/feature-card
     title="Developer-Native"
-    subtitle="Git commit linking, TODO/FIXME scanning, VS Code extension, script hooks on task events, full-text search. Built by developers, for developers."
+    subtitle="Git commit linking, VS Code extension, full-text search. Built by developers, for developers."
     link="docs/git-integration"
   >}}
 {{< /hextra/feature-grid >}}

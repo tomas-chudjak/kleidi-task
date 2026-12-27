@@ -144,10 +144,6 @@ When you start working on a task, always call `task_get` first. The response inc
 | `project_list` | List all registered projects |
 | `project_current` | Get current project (based on cwd) |
 | `project_stats` | Get todo/doing/done/bugs counts |
-| `task_suggest` | Scan code for TODO/FIXME comments and suggest tasks |
-| `task_archive` | Archive a completed task |
-| `task_bulk_update` | Update multiple tasks at once |
-| `task_bulk_complete` | Complete multiple tasks at once |
 | `task_advance` | Advance task to next workflow phase |
 
 ## Example workflows

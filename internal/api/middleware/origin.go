@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-
-	"github.com/tomas-chudjak/kleidi-task/internal/core"
 )
 
 // AllowedHosts rejects requests addressed to any name but this machine and the
@@ -36,18 +34,4 @@ func IsLoopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
-}
-
-// TrustedCaller guards routes that decide which commands run on this machine.
-// They need either a server only this machine can reach, or a signed-in user.
-func TrustedCaller(exposed bool) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if _, signedIn := core.UserFromContext(r.Context()); exposed && !signedIn {
-				http.Error(w, "Forbidden: add a user with 'klt user add' to manage hooks on a network-facing server", http.StatusForbidden)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
 }

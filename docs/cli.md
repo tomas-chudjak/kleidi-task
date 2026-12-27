@@ -204,18 +204,6 @@ klt archive 42
 klt unarchive 42
 ```
 
-## Search and suggestions
-
-### klt suggest
-
-Scan project source code for TODO, FIXME, HACK, and XXX comments. Suggests new tasks and checks for duplicates against existing tasks.
-
-```bash
-klt suggest
-```
-
-Respects `.gitignore` — only scans tracked and untracked non-ignored files.
-
 ## Import / Export
 
 ### klt export

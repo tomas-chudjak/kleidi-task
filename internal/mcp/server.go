@@ -41,7 +41,7 @@ type Server struct {
 	sessionTag string
 }
 
-// NewServer creates a new MCP server with all tools and resources registered.
+// NewServer creates a new MCP server with all tools registered.
 func NewServer(version string) (*Server, error) {
 	manager, err := db.NewManager()
 	if err != nil {
@@ -64,7 +64,6 @@ func NewServer(version string) (*Server, error) {
 	}
 
 	s.registerTools()
-	s.registerResources()
 
 	return s, nil
 }

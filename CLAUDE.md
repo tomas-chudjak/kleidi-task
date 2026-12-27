@@ -190,7 +190,7 @@ Never skip phases. Never ignore phase instructions. The workflow is the source o
 - `cmd/klt/main.go` — entry point
 - `internal/core/` — service layer (business logic, domain types, errors)
 - `internal/db/` — DB manager, migrations (`project/` and `registry/`), queries, generated code
-- `internal/mcp/` — MCP server, tools, resources (stdio transport only)
+- `internal/mcp/` — MCP server and tools (stdio transport only)
 - `internal/cli/` — cobra commands
 - `internal/api/` — chi REST API with middleware and handlers
 - `internal/ui/` — HTMX UI handlers, `.templ` templates, vendored static assets

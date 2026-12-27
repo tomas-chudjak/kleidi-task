@@ -257,7 +257,6 @@ func (s *ProjectService) TaskServiceFor(projectPath string) (*TaskService, error
 		return nil, fmt.Errorf("getting project database: %w", err)
 	}
 	ts := NewTaskService(db)
-	ts.SetHooks(NewHookService(projectPath))
 	ts.SetTemplates(NewTemplateService(db))
 	for _, ct := range config.Load(projectPath).CustomTypes {
 		ts.customTypes = append(ts.customTypes, ct.Name)
@@ -268,11 +267,6 @@ func (s *ProjectService) TaskServiceFor(projectPath string) (*TaskService, error
 // UserService returns a UserService using the registry database.
 func (s *ProjectService) UserService() *UserService {
 	return NewUserService(s.manager.RegistryDB())
-}
-
-// HookServiceFor returns a HookService for the given project path.
-func (s *ProjectService) HookServiceFor(projectPath string) *HookService {
-	return NewHookService(projectPath)
 }
 
 // CategoryServiceFor returns a CategoryService for the given project path.
@@ -292,7 +286,6 @@ func (s *ProjectService) WorkflowServiceFor(projectPath string) (*WorkflowServic
 	}
 	wf := NewWorkflowService(db)
 	wf.workDir = s.workDirFor(projectPath)
-	wf.tasks.SetHooks(NewHookService(projectPath))
 	return wf, nil
 }
 

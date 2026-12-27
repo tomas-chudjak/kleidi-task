@@ -300,7 +300,6 @@ func (s *TaskService) afterClaim(ctx context.Context, id int64) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	s.fireHook(EventTaskUpdate, task)
 	return task, nil
 }
 
@@ -430,7 +429,6 @@ func (s *TaskService) Restore(ctx context.Context, id int64) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	s.fireHook(EventTaskCreate, task)
 	return task, nil
 }
 

@@ -6,6 +6,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed
+
+- Script hooks (`.tasks/hooks.json` and the Settings section). An existing file is left in place but no longer read
+- `klt suggest` and `task_suggest`
+- MCP resources (`tasks://`); the tools return the same data
+- MCP tools `task_archive`, `task_unarchive`, `task_bulk_update`, `task_bulk_complete` and
+  `project_stats_extended`, so each session loads fewer definitions. Archiving stays in the CLI,
+  the REST API and the web UI
+
 ## [0.2.1] - 2026-12-14
 
 ### Security

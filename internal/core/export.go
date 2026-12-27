@@ -139,8 +139,5 @@ func ImportTasks(ctx context.Context, taskService *TaskService, tasks []Task, so
 	if err != nil {
 		return 0, 0, err
 	}
-	for _, t := range tasksFromRows(rows) {
-		taskService.fireHook(EventTaskCreate, t)
-	}
 	return len(rows), skipped, nil
 }

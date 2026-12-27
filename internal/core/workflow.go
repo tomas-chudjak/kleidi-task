@@ -211,10 +211,6 @@ func (s *WorkflowService) AdvanceAs(ctx context.Context, taskID int64, owner str
 	if err != nil {
 		return AdvanceResult{}, err
 	}
-	s.tasks.fireHook(EventTaskUpdate, task)
-	if newStatus == StatusDone {
-		s.tasks.fireHook(EventTaskComplete, task)
-	}
 
 	// Record phase transition in history
 	s.recordHistory(ctx, taskID, nextPhase, "phase-advance", "none", fmt.Sprintf("%s → %s", prevPhase, nextPhase), true, 0)

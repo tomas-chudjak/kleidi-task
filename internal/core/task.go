@@ -18,7 +18,6 @@ import (
 type TaskService struct {
 	db        *sql.DB
 	queries   *generated.Queries
-	hooks     *HookService
 	templates *TemplateService
 	config    *ConfigService
 	// customTypes are the types the config file adds to those with a workflow.
@@ -32,11 +31,6 @@ func NewTaskService(db *sql.DB) *TaskService {
 		queries: generated.New(db),
 		config:  NewConfigService(db),
 	}
-}
-
-// SetHooks sets the hook service for firing lifecycle hooks.
-func (s *TaskService) SetHooks(hooks *HookService) {
-	s.hooks = hooks
 }
 
 // SetTemplates sets the template service for enriching task descriptions on create.
@@ -55,13 +49,6 @@ func (s *TaskService) GetTemplateForType(ctx context.Context, taskType string) s
 		return ""
 	}
 	return tpl.Description
-}
-
-// fireHook fires a hook event if a HookService is configured.
-func (s *TaskService) fireHook(event HookEvent, task Task) {
-	if s.hooks != nil {
-		s.hooks.Fire(event, task)
-	}
 }
 
 // isInteractiveSource reports whether the entry point is a human typing rather
@@ -178,7 +165,6 @@ func (s *TaskService) Create(ctx context.Context, input CreateTaskInput) (Task, 
 	}
 
 	task := taskFromRow(row)
-	s.fireHook(EventTaskCreate, task)
 	return task, nil
 }
 
@@ -399,10 +385,6 @@ func (s *TaskService) Update(ctx context.Context, id int64, input UpdateTaskInpu
 	if err != nil {
 		return Task{}, err
 	}
-	s.fireHook(EventTaskUpdate, task)
-	if completed {
-		s.fireHook(EventTaskComplete, task)
-	}
 	return task, nil
 }
 
@@ -433,7 +415,6 @@ func (s *TaskService) Complete(ctx context.Context, id int64) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	s.fireHook(EventTaskComplete, task)
 	return task, nil
 }
 
@@ -503,8 +484,8 @@ func phaseFor(ctx context.Context, q *generated.Queries, taskType string, status
 
 // Delete removes a task and its children. They can be brought back with Restore.
 func (s *TaskService) Delete(ctx context.Context, id int64) error {
-	// Get the task first for hook data
-	taskRow, err := s.queries.GetTask(ctx, id)
+	// The delete itself does not report a missing task.
+	_, err := s.queries.GetTask(ctx, id)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return fmt.Errorf("task %d: %w", id, ErrNotFound)
@@ -515,7 +496,6 @@ func (s *TaskService) Delete(ctx context.Context, id int64) error {
 	if err := s.queries.DeleteTask(ctx, id); err != nil {
 		return fmt.Errorf("deleting task %d: %w", id, err)
 	}
-	s.fireHook(EventTaskDelete, taskFromRow(taskRow))
 	return nil
 }
 
@@ -680,7 +660,6 @@ func (s *TaskService) Archive(ctx context.Context, id int64) (Task, error) {
 		return Task{}, fmt.Errorf("archiving task %d: %w", id, err)
 	}
 	task := taskFromRow(row)
-	s.fireHook(EventTaskArchive, task)
 	return task, nil
 }
 
