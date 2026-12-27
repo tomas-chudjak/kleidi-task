@@ -97,6 +97,7 @@ Mark a task as completed.
 
 ```bash
 klt done 42
+klt done 42 --note "Fixed in abc123, tests pass"
 ```
 
 ### klt update

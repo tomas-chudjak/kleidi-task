@@ -36,6 +36,33 @@ func (s *CategoryService) List(ctx context.Context) ([]Category, error) {
 	return categories, nil
 }
 
+// Usage returns every category tasks use, most used first, followed by those
+// that are only registered. Tasks take any text as a category, so the registered
+// ones alone say little about a project.
+func (s *CategoryService) Usage(ctx context.Context) ([]CategoryUsage, error) {
+	rows, err := s.queries.ListCategoryUsage(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("counting tasks by category: %w", err)
+	}
+	registered, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	usage := make([]CategoryUsage, 0, len(rows)+len(registered))
+	used := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		usage = append(usage, CategoryUsage{Name: r.Name, Tasks: r.Tasks})
+		used[r.Name] = true
+	}
+	for _, c := range registered {
+		if !used[c.Name] {
+			usage = append(usage, CategoryUsage{Name: c.Name})
+		}
+	}
+	return usage, nil
+}
+
 // Create adds a new category.
 func (s *CategoryService) Create(ctx context.Context, name, color string) (Category, error) {
 	if name == "" {

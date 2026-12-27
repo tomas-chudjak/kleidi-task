@@ -22,7 +22,8 @@ Working on a task:
 2. task_claim (or task_next with claim=true) takes the task for this session.
 3. task_note logs progress, decisions and commits. The description is the spec:
    change one part of it with task_update section + section_content.
-4. task_advance moves through the workflow phases, task_complete finishes.
+4. task_advance moves through the workflow phases. task_complete finishes and
+   takes a note on what was done.
    Leave a note on what is left before stopping with the work unfinished.
 Use task_depend when one task has to wait for another.
 

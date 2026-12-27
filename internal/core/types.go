@@ -125,8 +125,17 @@ type UpdateTaskInput struct {
 	// ClaimFor claims the task for this session when Status moves it to doing.
 	// A claim that is refused does not stop the update.
 	ClaimFor string `json:"-"`
+	// Source is who makes the change. Agents have to leave the outcome of the
+	// work behind before they can set a task to done.
+	Source Source `json:"-"`
 	// ExpectedVersion rejects the update when the text changed since it was read.
 	ExpectedVersion *int64 `json:"expected_version,omitempty"`
+}
+
+// CategoryUsage is a category and the number of tasks in it.
+type CategoryUsage struct {
+	Name  string `json:"name"`
+	Tasks int64  `json:"tasks"`
 }
 
 // SectionEdit is the new content of one description section.

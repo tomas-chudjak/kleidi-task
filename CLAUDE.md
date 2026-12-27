@@ -65,12 +65,13 @@ klt list --format json  # raw tasks for scripts
 
 ## Spec-First Task Flow
 
-A task description is a spec that accumulates, not a text written once at creation. Four mechanisms enforce that:
+A task description is a spec that accumulates, not a text written once at creation. Five mechanisms enforce that:
 
 1. **Template enforcement on create** — see the Task Workflow section below.
 2. **`## Open questions`** — `task` and `feature` templates carry this section. Anything an agent cannot answer from context goes there as a question, never as a "TBD" placeholder buried in another section. Templates also carry `agent_rules`, returned by `template_get` alongside the skeleton and never written into a task description.
 3. **`task_review` / `klt review <id>`** — the checkpoint before implementation. Reports missing and empty sections plus the type's review instruction, and performs **no writes**: the author accepts findings, which are then applied with `task_update`.
 4. **Phase outputs** — a workflow phase may declare a description section its work must land in (`workflows.phase_outputs`; feature `research → ## Design`, bug `reproducing → ## Root cause`). `task_advance` refuses to move past such a phase while that section is empty, so a design phase cannot leave its conclusion in the chat.
+5. **Finish check** — agents rarely walk the phases, so finishing a task over MCP checks the same sections plus at least one note, whether through `task_complete`, `task_update` or the last `task_advance` (`internal/core/completion.go`). `strict` rejects, `warn` names what is missing. People (CLI, UI, REST) are never held to it.
 
 Large work is split rather than described once:
 

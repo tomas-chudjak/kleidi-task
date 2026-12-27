@@ -21,7 +21,7 @@ type TaskCreateInput struct {
 	Type           string `json:"type,omitempty" jsonschema:"work item type (built-in: task, bug, feature, hotfix; or any custom type)"`
 	Description    string `json:"description,omitempty" jsonschema:"task description"`
 	Priority       int64  `json:"priority,omitempty" jsonschema:"higher number means higher priority"`
-	Category       string `json:"category,omitempty" jsonschema:"category/area of work (e.g. backend, frontend, design)"`
+	Category       string `json:"category,omitempty" jsonschema:"area of work, e.g. backend; reuse one from category_list when it fits"`
 	ConversationID string `json:"conversation_id,omitempty" jsonschema:"ID of the AI conversation that created this task"`
 	SessionID      string `json:"session_id,omitempty" jsonschema:"ID of the MCP session"`
 }
@@ -87,6 +87,7 @@ type TaskDependInput struct {
 type TaskCompleteInput struct {
 	Project string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
 	ID      int64  `json:"id" jsonschema:"task ID"`
+	Note    string `json:"note,omitempty" jsonschema:"what was done, how it was verified, and the commit; added to the work log"`
 }
 
 type TaskDeleteInput struct {
@@ -111,7 +112,7 @@ type CategoryCreateInput struct {
 }
 
 type CategoryListOutput struct {
-	Categories []core.Category `json:"categories"`
+	Categories []core.CategoryUsage `json:"categories"`
 }
 
 type CategoryOutput struct {
@@ -255,7 +256,7 @@ func (s *Server) registerTools() {
 
 	addTool(s, &mcp.Tool{
 		Name:        "task_complete",
-		Description: "Mark a task as done. Reports which tasks this unblocked.",
+		Description: "Mark a task as done. Pass a note saying what was done. Needs the outcome of each phase in its description section. Reports which tasks this unblocked.",
 	}, s.taskComplete)
 
 	addTool(s, &mcp.Tool{
@@ -265,7 +266,7 @@ func (s *Server) registerTools() {
 
 	addTool(s, &mcp.Tool{
 		Name:        "category_list",
-		Description: "List all categories for a project",
+		Description: "List the categories of a project with the number of tasks in each. Reuse one of them when creating a task.",
 		Annotations: readOnly,
 	}, s.categoryList)
 
@@ -350,6 +351,7 @@ func (s *Server) taskCreate(ctx context.Context, req *mcp.CallToolRequest, input
 		taskType, title = core.DetectTypeFromTitle(title, core.TypeTask)
 	}
 
+	hint := s.newCategoryHint(ctx, input.Project, input.Category)
 	task, err := taskService.Create(ctx, core.CreateTaskInput{
 		Title:          title,
 		Description:    input.Description,
@@ -364,7 +366,7 @@ func (s *Server) taskCreate(ctx context.Context, req *mcp.CallToolRequest, input
 		return nil, TaskOutput{}, err
 	}
 
-	text := fmt.Sprintf("Created %s #%d: %s", task.Type, task.ID, task.Title)
+	text := fmt.Sprintf("Created %s #%d: %s", task.Type, task.ID, task.Title) + hint
 	return textResult(text), TaskOutput{Task: task}, nil
 }
 
@@ -613,17 +615,19 @@ func (s *Server) taskUpdate(ctx context.Context, req *mcp.CallToolRequest, input
 	}
 	updateInput.ExpectedVersion = input.ExpectedVersion
 	updateInput.ClaimFor = s.sessionName(req)
+	updateInput.Source = core.SourceMCP
 
+	hint := s.newCategoryHint(ctx, input.Project, input.Category)
 	task, err := taskService.Update(ctx, input.ID, updateInput)
 	if err != nil {
 		return nil, TaskOutput{}, err
 	}
-	text := fmt.Sprintf("Updated task #%d: %s [%s] (version %d)", task.ID, task.Title, task.Status, task.Version)
+	text := fmt.Sprintf("Updated task #%d: %s [%s] (version %d)", task.ID, task.Title, task.Status, task.Version) + hint
 
 	switch task.Status {
 	case core.StatusDone:
 		if input.Status != "" {
-			text += unblockedText(ctx, taskService, task.ID)
+			text += gapsText(ctx, taskService, task) + unblockedText(ctx, taskService, task.ID)
 		}
 	case core.StatusDoing:
 		if input.Status != "" {
@@ -639,12 +643,16 @@ func (s *Server) taskComplete(ctx context.Context, req *mcp.CallToolRequest, inp
 		return nil, TaskOutput{}, err
 	}
 
-	task, err := taskService.Complete(ctx, input.ID)
+	task, err := taskService.CompleteWith(ctx, input.ID, core.CompleteOptions{
+		Note:   input.Note,
+		Author: s.sessionName(req),
+		Source: core.SourceMCP,
+	})
 	if err != nil {
 		return nil, TaskOutput{}, err
 	}
 
-	text := fmt.Sprintf("Completed task #%d: %s", task.ID, task.Title) + unblockedText(ctx, taskService, task.ID)
+	text := fmt.Sprintf("Completed task #%d: %s", task.ID, task.Title) + gapsText(ctx, taskService, task) + unblockedText(ctx, taskService, task.ID)
 	return textResult(text), TaskOutput{Task: task}, nil
 }
 
@@ -805,14 +813,14 @@ func (s *Server) categoryList(ctx context.Context, req *mcp.CallToolRequest, inp
 		return nil, CategoryListOutput{}, err
 	}
 
-	categories, err := catService.List(ctx)
+	categories, err := catService.Usage(ctx)
 	if err != nil {
 		return nil, CategoryListOutput{}, err
 	}
 
-	text := fmt.Sprintf("Found %d category(ies):\n", len(categories))
+	text := fmt.Sprintf("%d categories (number of tasks):\n", len(categories))
 	for _, c := range categories {
-		text += fmt.Sprintf("  %s (%s)\n", c.Name, c.Color)
+		text += fmt.Sprintf("  %s (%d)\n", c.Name, c.Tasks)
 	}
 	return textResult(text), CategoryListOutput{Categories: categories}, nil
 }
@@ -889,6 +897,9 @@ func (s *Server) taskAdvance(ctx context.Context, req *mcp.CallToolRequest, inpu
 	text := fmt.Sprintf("Task #%d advanced: %s → %s", input.ID, result.PreviousPhase, result.CurrentPhase)
 	if result.IsComplete {
 		text += " (completed)"
+		if taskService, err := s.resolveTaskService(input.Project); err == nil {
+			text += gapsText(ctx, taskService, result.Task)
+		}
 	} else {
 		text += s.claimWarning(req, result.Task)
 	}

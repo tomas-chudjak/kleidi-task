@@ -106,6 +106,9 @@ func TestAPIAgentEndpoints(t *testing.T) {
 		{"DELETE", "/tasks/2/dependencies/1", ``, 200},
 		{"DELETE", "/tasks/2/dependencies/1", ``, 404},
 		{"GET", "/next", ``, 200},
+		{"POST", "/tasks/1/complete", `{"note":`, 400},
+		{"POST", "/tasks/1/complete", `{"note":"built it","author":"a"}`, 200},
+		{"POST", "/tasks/2/complete", ``, 200},
 	} {
 		if code := send(t, step.method, api+step.path, step.body, nil); code != step.want {
 			t.Errorf("%s %s %s: got %d, want %d", step.method, step.path, step.body, code, step.want)

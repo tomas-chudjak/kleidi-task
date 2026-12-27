@@ -287,7 +287,7 @@ func (s *TaskService) Update(ctx context.Context, id int64, input UpdateTaskInpu
 		}
 	}
 
-	var completed bool
+	mode := s.finishMode(ctx, input.Source)
 	err := s.inTx(ctx, func(q *generated.Queries) error {
 		existing, err := getTaskRow(ctx, q, id)
 		if err != nil {
@@ -354,9 +354,11 @@ func (s *TaskService) Update(ctx context.Context, id int64, input UpdateTaskInpu
 				return err
 			}
 		}
-		completed = params.Status == string(StatusDone) && existing.Status != string(StatusDone)
-		if completed {
+		if params.Status == string(StatusDone) && existing.Status != string(StatusDone) {
 			if err := requireNoOpenChildren(ctx, q, id); err != nil {
+				return err
+			}
+			if err := requireFinished(ctx, q, mode, id, params.Type, params.Description.String); err != nil {
 				return err
 			}
 		}
@@ -381,36 +383,6 @@ func (s *TaskService) Update(ctx context.Context, id int64, input UpdateTaskInpu
 	}
 
 	// Read again: triggers set the timestamps after the update returned.
-	task, err := s.Get(ctx, id)
-	if err != nil {
-		return Task{}, err
-	}
-	return task, nil
-}
-
-// Complete marks a task as done.
-func (s *TaskService) Complete(ctx context.Context, id int64) (Task, error) {
-	err := s.inTx(ctx, func(q *generated.Queries) error {
-		existing, err := getTaskRow(ctx, q, id)
-		if err != nil {
-			return err
-		}
-		if err := requireNoOpenChildren(ctx, q, id); err != nil {
-			return err
-		}
-		phase, err := phaseFor(ctx, q, existing.Type, StatusDone, existing.Phase.String)
-		if err != nil {
-			return err
-		}
-		if _, err := q.CompleteTask(ctx, generated.CompleteTaskParams{Phase: phase, ID: id}); err != nil {
-			return fmt.Errorf("completing task %d: %w", id, err)
-		}
-		return q.DeleteClaim(ctx, id)
-	})
-	if err != nil {
-		return Task{}, err
-	}
-
 	task, err := s.Get(ctx, id)
 	if err != nil {
 		return Task{}, err

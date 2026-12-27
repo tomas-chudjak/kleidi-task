@@ -134,7 +134,7 @@ When you start working on a task, always call `task_get` first. The response inc
 | `task_list` | List tasks with optional filters |
 | `task_get` | Get task details by ID |
 | `task_update` | Update task fields |
-| `task_complete` | Mark task as done |
+| `task_complete` | Mark task as done, with a `note` on what was done |
 | `task_next` | Find (and with `claim=true` take) the next ready task |
 | `task_claim` | Take a task for this session |
 | `task_note` | Append progress, decisions and what is left to the work log |

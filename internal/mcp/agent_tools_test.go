@@ -110,3 +110,65 @@ func TestMCPToolSet(t *testing.T) {
 		t.Errorf("tools:\n got %v\nwant %v", got, want)
 	}
 }
+
+func TestMCPClaimShowsTheWholeWorkflow(t *testing.T) {
+	session, slug, cleanup := setupTestServer(t)
+	defer cleanup()
+	call := caller(t, session, slug)
+	call("task_create", map[string]any{"title": "BUG: broken"})
+	call("task_create", map[string]any{"title": "BUG: broken too"})
+	for tool, args := range map[string]map[string]any{"task_claim": {"id": 1}, "task_next": {"claim": true}} {
+		if text, _ := call(tool, args); !strings.Contains(text, "Phases after this one:\n- fixing") || !strings.Contains(text, "- verifying") {
+			t.Errorf("%s should list the phases ahead:\n%s", tool, text)
+		}
+	}
+	if text, _ := call("task_get", map[string]any{"id": 1}); strings.Contains(text, "Phases after this one") {
+		t.Error("task_get should stay short")
+	}
+}
+
+func TestMCPFinishNamesWhatIsMissing(t *testing.T) {
+	session, slug, cleanup := setupTestServer(t)
+	defer cleanup()
+	call := caller(t, session, slug)
+	for range 2 {
+		call("task_create", map[string]any{"title": "BUG: broken"})
+	}
+	for tool, args := range map[string]map[string]any{"task_complete": {"id": 1}, "task_update": {"id": 2, "status": "done"}} {
+		if text, isErr := call(tool, args); isErr || !strings.Contains(text, "## Root cause") || !strings.Contains(text, "a note") {
+			t.Errorf("%s: %s", tool, text)
+		}
+	}
+	call("task_create", map[string]any{"title": "plain"})
+	if text, _ := call("task_complete", map[string]any{"id": 3, "note": "did it"}); strings.Contains(text, "missing") {
+		t.Errorf("nothing is missing: %s", text)
+	}
+	if text, _ := call("task_get", map[string]any{"id": 3}); !strings.Contains(text, "did it") {
+		t.Errorf("the note should be stored: %s", text)
+	}
+}
+
+func TestMCPNewCategoryNamesTheExistingOnes(t *testing.T) {
+	session, slug, cleanup := setupTestServer(t)
+	defer cleanup()
+	call := caller(t, session, slug)
+	create := func(category string) string {
+		text, _ := call("task_create", map[string]any{"title": "x", "category": category})
+		return text
+	}
+	if text := create("backend"); strings.Contains(text, "Note:") {
+		t.Errorf("the first category needs no hint: %s", text)
+	}
+	if text := create("backend"); strings.Contains(text, "Note:") {
+		t.Errorf("a known category needs no hint: %s", text)
+	}
+	if text := create("server"); !strings.Contains(text, "Existing: backend (2)") {
+		t.Errorf("create: %s", text)
+	}
+	if text, _ := call("task_update", map[string]any{"id": 1, "category": "api"}); !strings.Contains(text, "backend (2), server (1)") {
+		t.Errorf("update: %s", text)
+	}
+	if text, _ := call("category_list", map[string]any{}); !strings.Contains(text, "server (1)") {
+		t.Errorf("category_list: %s", text)
+	}
+}

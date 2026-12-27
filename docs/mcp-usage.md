@@ -149,6 +149,9 @@ Mark a task as done.
 |-----------|---------|----------|-----------------------------|
 | `id`      | integer | **Yes**  | Task ID                     |
 | `project` | string  | No       | Project slug or `"current"` |
+| `note`    | string  | No       | What was done, added to the work log |
+
+A finished task should have content in every section its workflow phases must produce (`## Design` for a feature, `## Root cause` for a bug) and at least one note. With `template_enforcement` set to `strict`, a task without them cannot be finished over MCP, whichever tool is used. With `warn` it is finished and the reply names what is missing.
 
 **Example:** "Done with task #5"
 
@@ -162,7 +165,7 @@ Find the next task to work on: highest priority, not blocked, not taken. `claim=
 ---
 
 #### `task_claim`
-Take task `id` for this session and move it to doing. Refused while the task is blocked or another session has been active on it in the last 2 hours; `force=true` overrides that.
+Take task `id` for this session and move it to doing. The reply lists all phases ahead. Refused while the task is blocked or another session has been active on it in the last 2 hours; `force=true` overrides that.
 
 ---
 

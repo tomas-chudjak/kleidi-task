@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -297,7 +299,17 @@ func (h *TaskHandler) Complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	task, err := svc.Complete(r.Context(), id)
+	// The body is optional: a plain POST completes the task.
+	var input struct {
+		Note   string `json:"note"`
+		Author string `json:"author"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		respondError(w, fmt.Errorf("%w: invalid JSON body", core.ErrInvalidInput))
+		return
+	}
+
+	task, err := svc.CompleteWith(r.Context(), id, core.CompleteOptions{Note: input.Note, Author: input.Author, Source: core.SourceAPI})
 	if err != nil {
 		respondError(w, err)
 		return

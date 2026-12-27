@@ -98,6 +98,26 @@ func Workflow(wc core.WorkflowContext) string {
 	return b.String()
 }
 
+// RemainingPhases renders the phases after the current one, with what each asks for.
+func RemainingPhases(wc core.WorkflowContext) string {
+	if len(wc.Remaining) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\nPhases after this one:\n")
+	for _, step := range wc.Remaining {
+		fmt.Fprintf(&b, "- %s", step.Phase)
+		if step.Prompt != "" {
+			fmt.Fprintf(&b, ": %s", step.Prompt)
+		}
+		if step.Output != "" {
+			fmt.Fprintf(&b, " Record the outcome in the %q section.", "## "+step.Output)
+		}
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
 func writeTasks(b *strings.Builder, label string, tasks []core.Task) {
 	if len(tasks) == 0 {
 		return
