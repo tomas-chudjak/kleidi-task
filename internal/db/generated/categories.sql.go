@@ -81,6 +81,42 @@ func (q *Queries) ListCategories(ctx context.Context) ([]Category, error) {
 	return items, nil
 }
 
+const listCategoryUsage = `-- name: ListCategoryUsage :many
+SELECT CAST(category AS TEXT) AS name, COUNT(*) AS tasks
+FROM tasks
+WHERE category IS NOT NULL AND category != ''
+GROUP BY category
+ORDER BY tasks DESC, name
+`
+
+type ListCategoryUsageRow struct {
+	Name  string `json:"name"`
+	Tasks int64  `json:"tasks"`
+}
+
+func (q *Queries) ListCategoryUsage(ctx context.Context) ([]ListCategoryUsageRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCategoryUsage)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCategoryUsageRow{}
+	for rows.Next() {
+		var i ListCategoryUsageRow
+		if err := rows.Scan(&i.Name, &i.Tasks); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateCategory = `-- name: UpdateCategory :one
 UPDATE categories SET name = ?, color = ? WHERE id = ? RETURNING id, name, color
 `

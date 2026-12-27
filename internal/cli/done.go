@@ -43,7 +43,8 @@ var doneCmd = &cobra.Command{
 			return err
 		}
 
-		task, err := taskService.Complete(cmd.Context(), id)
+		note, _ := cmd.Flags().GetString("note")
+		task, err := taskService.CompleteWith(cmd.Context(), id, core.CompleteOptions{Note: note, Author: cliUser(), Source: core.SourceCLI})
 		if err != nil {
 			return err
 		}
@@ -54,5 +55,6 @@ var doneCmd = &cobra.Command{
 }
 
 func init() {
+	doneCmd.Flags().StringP("note", "n", "", "Add a note on what was done")
 	rootCmd.AddCommand(doneCmd)
 }

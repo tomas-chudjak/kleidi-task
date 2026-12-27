@@ -53,6 +53,7 @@ DELETE FROM task_claims WHERE task_id = ?;
 SELECT * FROM tasks
 WHERE is_archived = 0
   AND status = 'todo'
+  AND type != 'roadmap'
   AND (sqlc.narg('type') IS NULL OR instr(',' || sqlc.narg('type') || ',', ',' || type || ',') > 0)
   AND (sqlc.narg('category') IS NULL OR instr(',' || sqlc.narg('category') || ',', ',' || category || ',') > 0)
   AND NOT EXISTS (

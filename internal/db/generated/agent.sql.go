@@ -484,6 +484,7 @@ const readyTasks = `-- name: ReadyTasks :many
 SELECT id, type, title, description, status, created_at, updated_at, completed_at, created_by, assigned_to, priority, source, metadata, category, is_archived, phase, parent_id, child_order FROM tasks
 WHERE is_archived = 0
   AND status = 'todo'
+  AND type != 'roadmap'
   AND (?1 IS NULL OR instr(',' || ?1 || ',', ',' || type || ',') > 0)
   AND (?2 IS NULL OR instr(',' || ?2 || ',', ',' || category || ',') > 0)
   AND NOT EXISTS (

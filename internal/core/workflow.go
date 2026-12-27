@@ -79,6 +79,15 @@ type WorkflowContext struct {
 	Phases          []string `json:"phases"`
 	PhaseIndex      int      `json:"phase_index"`
 	SuggestedSkills []string `json:"suggested_skills,omitempty"`
+	// Remaining are the phases between the current one and the last.
+	Remaining []PhaseStep `json:"remaining,omitempty"`
+}
+
+// PhaseStep is a phase still ahead of a task.
+type PhaseStep struct {
+	Phase  string `json:"phase"`
+	Prompt string `json:"prompt,omitempty"`
+	Output string `json:"output,omitempty"`
 }
 
 // WorkflowService manages task workflows and phase transitions.
@@ -140,6 +149,9 @@ func (s *WorkflowService) GetContext(ctx context.Context, task Task) (WorkflowCo
 		if triggers, ok := wf.Triggers[nextPhase]; ok {
 			wc.SuggestedSkills = append(wc.SuggestedSkills, triggers.Before...)
 		}
+		for _, p := range wf.Phases[idx+1 : len(wf.Phases)-1] {
+			wc.Remaining = append(wc.Remaining, PhaseStep{Phase: p, Prompt: wf.PhasePrompts[p], Output: wf.PhaseOutputs[p]})
+		}
 	}
 
 	return wc, nil
@@ -157,9 +169,16 @@ func (s *WorkflowService) AdvanceAs(ctx context.Context, taskID int64, owner str
 	var prevPhase, nextPhase string
 	var newStatus TaskStatus
 
+	mode := EnforcementOff
+	if owner != "" {
+		mode = s.tasks.finishMode(ctx, SourceMCP)
+	}
 	err := s.tasks.inTx(ctx, func(q *generated.Queries) error {
 		row, err := getTaskRow(ctx, q, taskID)
 		if err != nil {
+			return err
+		}
+		if err := rejectRoadmap(row, "advanced"); err != nil {
 			return err
 		}
 		task := taskFromRow(row)
@@ -188,6 +207,9 @@ func (s *WorkflowService) AdvanceAs(ctx context.Context, taskID int64, owner str
 			if err := requireNoOpenChildren(ctx, q, taskID); err != nil {
 				return err
 			}
+			if err := requireFinished(ctx, q, mode, taskID, row.Type, task.Description); err != nil {
+				return err
+			}
 			if err := q.DeleteClaim(ctx, taskID); err != nil {
 				return fmt.Errorf("releasing claim: %w", err)
 			}
@@ -210,10 +232,6 @@ func (s *WorkflowService) AdvanceAs(ctx context.Context, taskID int64, owner str
 	task, err := s.tasks.Get(ctx, taskID)
 	if err != nil {
 		return AdvanceResult{}, err
-	}
-	s.tasks.fireHook(EventTaskUpdate, task)
-	if newStatus == StatusDone {
-		s.tasks.fireHook(EventTaskComplete, task)
 	}
 
 	// Record phase transition in history
@@ -442,6 +460,9 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, wf WorkflowDef) er
 func (s *WorkflowService) CreateWorkflow(ctx context.Context, wf WorkflowDef) (WorkflowDef, error) {
 	if wf.TaskType == "" {
 		return WorkflowDef{}, fmt.Errorf("%w: task type name is required", ErrInvalidInput)
+	}
+	if wf.TaskType == string(TypeRoadmap) {
+		return WorkflowDef{}, fmt.Errorf("%w: %q is reserved for roadmap items", ErrInvalidInput, wf.TaskType)
 	}
 	if len(wf.Phases) == 0 {
 		wf.Phases = []string{"todo", "doing", "done"}

@@ -134,7 +134,8 @@ When you start working on a task, always call `task_get` first. The response inc
 | `task_list` | List tasks with optional filters |
 | `task_get` | Get task details by ID |
 | `task_update` | Update task fields |
-| `task_complete` | Mark task as done |
+| `task_complete` | Mark task as done, with a `note` on what was done |
+| `roadmap_add` | Add a goal or an idea to the roadmap; steps are tasks created with `roadmap`. Never close an item yourself |
 | `task_next` | Find (and with `claim=true` take) the next ready task |
 | `task_claim` | Take a task for this session |
 | `task_note` | Append progress, decisions and what is left to the work log |
@@ -144,10 +145,6 @@ When you start working on a task, always call `task_get` first. The response inc
 | `project_list` | List all registered projects |
 | `project_current` | Get current project (based on cwd) |
 | `project_stats` | Get todo/doing/done/bugs counts |
-| `task_suggest` | Scan code for TODO/FIXME comments and suggest tasks |
-| `task_archive` | Archive a completed task |
-| `task_bulk_update` | Update multiple tasks at once |
-| `task_bulk_complete` | Complete multiple tasks at once |
 | `task_advance` | Advance task to next workflow phase |
 
 ## Example workflows

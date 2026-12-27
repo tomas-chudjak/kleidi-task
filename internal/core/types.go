@@ -61,6 +61,9 @@ type Task struct {
 
 	// ParentID links a child task to the parent it was split out of.
 	ParentID *int64 `json:"parent_id,omitempty"`
+	// RoadmapID is set when that parent is a roadmap item. Populated by the list
+	// and get paths.
+	RoadmapID int64 `json:"roadmap_id,omitempty"`
 	// ChildOrder is the position among siblings — the order the work lands in.
 	ChildOrder int64 `json:"child_order,omitempty"`
 	// ChildTotal and ChildDone report a parent's progress. Both are zero for a
@@ -106,7 +109,9 @@ type CreateTaskInput struct {
 	Category       string   `json:"category,omitempty"`
 	ConversationID string   `json:"conversation_id,omitempty"`
 	SessionID      string   `json:"session_id,omitempty"`
-	Source         Source   `json:"source"` // required, set by entry point
+	// RoadmapID makes the new task a step of that roadmap item.
+	RoadmapID int64  `json:"roadmap_id,omitempty"`
+	Source    Source `json:"source"` // required, set by entry point
 }
 
 // UpdateTaskInput holds the parameters for updating a task.
@@ -119,14 +124,26 @@ type UpdateTaskInput struct {
 	Priority    *int64      `json:"priority,omitempty"`
 	Category    *string     `json:"category,omitempty"`
 
+	// RoadmapID makes the task a step of that roadmap item; 0 detaches it.
+	RoadmapID *int64 `json:"roadmap_id,omitempty"`
+
 	// Section replaces one "## " section and leaves the rest of the stored
 	// description alone. Cannot be combined with Description.
 	Section *SectionEdit `json:"section,omitempty"`
 	// ClaimFor claims the task for this session when Status moves it to doing.
 	// A claim that is refused does not stop the update.
 	ClaimFor string `json:"-"`
+	// Source is who makes the change. Agents have to leave the outcome of the
+	// work behind before they can set a task to done.
+	Source Source `json:"-"`
 	// ExpectedVersion rejects the update when the text changed since it was read.
 	ExpectedVersion *int64 `json:"expected_version,omitempty"`
+}
+
+// CategoryUsage is a category and the number of tasks in it.
+type CategoryUsage struct {
+	Name  string `json:"name"`
+	Tasks int64  `json:"tasks"`
 }
 
 // SectionEdit is the new content of one description section.

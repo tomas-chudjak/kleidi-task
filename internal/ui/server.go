@@ -12,9 +12,8 @@ import (
 //go:embed static
 var staticFS embed.FS
 
-// MountRoutes adds UI routes to the given chi router. trusted guards the routes
-// that configure commands to run on this machine.
-func MountRoutes(r chi.Router, projectService *core.ProjectService, trusted func(http.Handler) http.Handler) {
+// MountRoutes adds UI routes to the given chi router.
+func MountRoutes(r chi.Router, projectService *core.ProjectService) {
 	h := &UIHandler{projectService: projectService}
 
 	// Static assets
@@ -35,6 +34,7 @@ func MountRoutes(r chi.Router, projectService *core.ProjectService, trusted func
 	// HTMX fragment endpoints (accept JSON, return HTML)
 	r.Get("/p/{slug}/search", h.SearchTasks)
 	r.Post("/p/{slug}/tasks", h.CreateTask)
+	r.Post("/p/{slug}/roadmap", h.AddRoadmapItem)
 	r.Post("/p/{slug}/tasks/{id}/complete", h.CompleteTask)
 	r.Post("/p/{slug}/tasks/{id}/move", h.MoveTask)
 	r.Post("/p/{slug}/tasks/bulk", h.BulkAction)
@@ -51,10 +51,6 @@ func MountRoutes(r chi.Router, projectService *core.ProjectService, trusted func
 
 	// Project configuration
 	r.Post("/p/{slug}/settings/config", h.SaveConfig)
-
-	// Hooks
-	r.With(trusted).Post("/p/{slug}/hooks", h.CreateHook)
-	r.Delete("/p/{slug}/hooks/{hookID}", h.DeleteHook)
 
 	// Workflows
 	r.Get("/p/{slug}/workflows", h.WorkflowsPage)

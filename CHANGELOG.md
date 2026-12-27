@@ -6,6 +6,30 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Roadmap: high-level goals and ideas above the task list, in the terminal, over MCP and in the web UI.
+  `klt roadmap` with `add`, `plan`, `link`, `unlink` and `close`; `roadmap_add` and the `roadmap`
+  parameter of `task_create` and `task_update` over MCP. Only the user closes an item
+- `task_complete` takes a `note`, stored together with the completion; also `klt done --note` and the REST endpoint
+- Claiming a task lists all workflow phases ahead with their instructions
+- `task_create` and `task_update` name the existing categories when the given one is new to the project
+
+### Changed
+
+- Finishing a task over MCP checks that the phase output sections are filled in and that the task has a
+  note. `template_enforcement` decides: `strict` rejects, `warn` names what is missing, `off` skips the check
+- `category_list` includes the categories tasks use, with the number of tasks in each
+
+### Removed
+
+- Script hooks (`.tasks/hooks.json` and the Settings section). An existing file is left in place but no longer read
+- `klt suggest` and `task_suggest`
+- MCP resources (`tasks://`); the tools return the same data
+- MCP tools `task_archive`, `task_unarchive`, `task_bulk_update`, `task_bulk_complete` and
+  `project_stats_extended`, so each session loads fewer definitions. Archiving stays in the CLI,
+  the REST API and the web UI
+
 ## [0.2.1] - 2026-12-14
 
 ### Security

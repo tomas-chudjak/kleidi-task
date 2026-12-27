@@ -51,7 +51,9 @@ Every surface renders task lists through `internal/render` — one column defini
 
 Rows keep the service-layer order (`priority DESC, created_at DESC`). Unset priority/category render as `–` (`render.EmptyCell`). The header line is `**<project>** — N open, M done`, and pagination appends `Page X/Y (total: Z)` only when there is more than one page.
 
-Parent/child structure rides **inside the title cell** (`render.Title`), never as a column of its own — a parent shows `Title (done/total)`, a child is prefixed with `render.ChildPrefix`, a waiting task ends with `[blocked by #n]`. Splitting a task therefore never widens the table.
+Parent/child structure rides **inside the title cell** (`render.Title`), never as a column of its own — a parent shows `Title (done/total)`, a child is prefixed with `render.ChildPrefix`, a waiting task ends with `[blocked by #n]`. Splitting a task therefore never widens the table. A step of a roadmap item ends with `[R90]`.
+
+**Roadmap block.** Open roadmap items are rendered between the header line and the table (`render.RoadmapMarkdown`, `render.RoadmapTable`), at most `render.RoadmapShown` of them. The block belongs to the output: print it verbatim too.
 
 **When answering "what tasks do we have":** call `task_list`, then **print the tool's text block verbatim**. Do not rebuild it as bullets, do not add or drop columns, do not re-sort rows, do not replace it with a prose summary. Commentary goes *after* the table, never instead of it. MCP tools return **text only** (`addTool` in `internal/mcp/server.go`): when structured content was sent too, clients such as Claude Code showed that JSON and dropped the text, so neither this table nor phase instructions reached the agent. Anything an agent has to know must be in the text.
 
@@ -65,12 +67,13 @@ klt list --format json  # raw tasks for scripts
 
 ## Spec-First Task Flow
 
-A task description is a spec that accumulates, not a text written once at creation. Four mechanisms enforce that:
+A task description is a spec that accumulates, not a text written once at creation. Five mechanisms enforce that:
 
 1. **Template enforcement on create** — see the Task Workflow section below.
 2. **`## Open questions`** — `task` and `feature` templates carry this section. Anything an agent cannot answer from context goes there as a question, never as a "TBD" placeholder buried in another section. Templates also carry `agent_rules`, returned by `template_get` alongside the skeleton and never written into a task description.
 3. **`task_review` / `klt review <id>`** — the checkpoint before implementation. Reports missing and empty sections plus the type's review instruction, and performs **no writes**: the author accepts findings, which are then applied with `task_update`.
 4. **Phase outputs** — a workflow phase may declare a description section its work must land in (`workflows.phase_outputs`; feature `research → ## Design`, bug `reproducing → ## Root cause`). `task_advance` refuses to move past such a phase while that section is empty, so a design phase cannot leave its conclusion in the chat.
+5. **Finish check** — agents rarely walk the phases, so finishing a task over MCP checks the same sections plus at least one note, whether through `task_complete`, `task_update` or the last `task_advance` (`internal/core/completion.go`). `strict` rejects, `warn` names what is missing. People (CLI, UI, REST) are never held to it.
 
 Large work is split rather than described once:
 
@@ -79,6 +82,20 @@ klt split 42 "Schema and migration" "Service layer" "MCP and CLI wiring"
 ```
 
 Children inherit the parent's type, priority and category, are ordered by `child_order`, and are limited to **one level** — a child cannot be split further. A parent cannot be completed while any child is open. The MCP equivalent is `task_split`; both call `TaskService.Split`.
+
+### Roadmap
+
+A roadmap item (`internal/core/roadmap.go`) is a goal or an idea, stored as a task of type `roadmap`; its steps are ordinary tasks linked by `parent_id`. `R90` is task ID 90.
+
+- Items are not work: lists, counts, the board and `task_next` leave them out. A new query over `tasks` has to exclude `type = 'roadmap'` as well.
+- **Only the user closes an item**, with `klt roadmap close` (asks at the terminal) or in the web UI. It never closes by itself. Agents must not close one, not through a shell either.
+- An item with steps cannot be deleted: `ON DELETE CASCADE` would take the steps along.
+
+```bash
+klt roadmap add "Public launch"
+klt roadmap plan R90 "FEAT: landing page" "Write the announcement"
+klt roadmap link R90 12 13
+```
 
 Section editing goes through `internal/core/sections.go` (`SectionContent`, `HasSectionContent`, `UpsertSection`, `AppendToSection`) — never rewrite a whole description to change one section.
 
@@ -190,7 +207,7 @@ Never skip phases. Never ignore phase instructions. The workflow is the source o
 - `cmd/klt/main.go` — entry point
 - `internal/core/` — service layer (business logic, domain types, errors)
 - `internal/db/` — DB manager, migrations (`project/` and `registry/`), queries, generated code
-- `internal/mcp/` — MCP server, tools, resources (stdio transport only)
+- `internal/mcp/` — MCP server and tools (stdio transport only)
 - `internal/cli/` — cobra commands
 - `internal/api/` — chi REST API with middleware and handlers
 - `internal/ui/` — HTMX UI handlers, `.templ` templates, vendored static assets

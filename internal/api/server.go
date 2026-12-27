@@ -44,7 +44,7 @@ func NewRouter(projectService *core.ProjectService, access Access) http.Handler 
 	systemHandler := handlers.NewSystemHandler()
 
 	// UI routes (dashboard, project pages, static assets)
-	ui.MountRoutes(r, projectService, middleware.TrustedCaller(access.Exposed()))
+	ui.MountRoutes(r, projectService)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		// System

@@ -160,7 +160,8 @@ func (h *UIHandler) Project(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	templates.ProjectPage(project, result.Tasks, stats, pf, categories, h.workflows(r, project.Path)).Render(r.Context(), w)
+	roadmap, _ := taskService.Roadmap(r.Context(), false)
+	templates.ProjectPage(project, roadmap, result.Tasks, stats, pf, categories, h.workflows(r, project.Path)).Render(r.Context(), w)
 }
 
 // TaskDetail renders a single task page.
@@ -202,7 +203,7 @@ func (h *UIHandler) TaskDetail(w http.ResponseWriter, r *http.Request) {
 
 	wfService, _ := h.projectService.WorkflowServiceFor(project.Path)
 	var workflow core.WorkflowContext
-	if wfService != nil {
+	if wfService != nil && !task.IsRoadmap() {
 		workflow, _ = wfService.GetContext(r.Context(), task)
 	}
 
@@ -349,6 +350,39 @@ func (h *UIHandler) CreateTask(w http.ResponseWriter, r *http.Request) {
 	templates.StatsBarOOB(stats).Render(r.Context(), w)
 }
 
+// AddRoadmapItem handles the idea form and returns the updated roadmap block.
+func (h *UIHandler) AddRoadmapItem(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	project, err := h.projectService.GetBySlug(slug)
+	if err != nil {
+		http.Error(w, "Project not found", http.StatusNotFound)
+		return
+	}
+	taskService, err := h.projectService.TaskServiceFor(project.Path)
+	if err != nil {
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	var input struct {
+		Title string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "Invalid request", http.StatusBadRequest)
+		return
+	}
+	if _, err := taskService.AddRoadmapItem(r.Context(), core.CreateTaskInput{Title: input.Title, Source: core.SourceUI}); err != nil {
+		writeError(w, err)
+		return
+	}
+	roadmap, err := taskService.Roadmap(r.Context(), false)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	templates.Roadmap(roadmap, slug).Render(r.Context(), w)
+}
+
 // CompleteTask handles HTMX task completion — returns HTML for the completed task row.
 func (h *UIHandler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	slug := chi.URLParam(r, "slug")
@@ -371,7 +405,7 @@ func (h *UIHandler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	task, err := taskService.Complete(r.Context(), id)
+	task, err := taskService.CompleteWith(r.Context(), id, core.CompleteOptions{Source: core.SourceUI})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -445,7 +479,7 @@ func (h *UIHandler) UpdateTaskField(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updateInput := core.UpdateTaskInput{}
+	updateInput := core.UpdateTaskInput{Source: core.SourceUI}
 	if v, ok := input["status"].(string); ok {
 		s := core.TaskStatus(v)
 		updateInput.Status = &s
@@ -490,7 +524,7 @@ func (h *UIHandler) UpdateTaskField(w http.ResponseWriter, r *http.Request) {
 
 	wfService, _ := h.projectService.WorkflowServiceFor(project.Path)
 	var workflow core.WorkflowContext
-	if wfService != nil {
+	if wfService != nil && !task.IsRoadmap() {
 		workflow, _ = wfService.GetContext(r.Context(), task)
 	}
 
@@ -876,66 +910,7 @@ func (h *UIHandler) Settings(w http.ResponseWriter, r *http.Request) {
 		workflows, _ = wfService.ListWorkflows(r.Context())
 	}
 
-	hookService := h.projectService.HookServiceFor(project.Path)
-	var hooks []core.Hook
-	if hookService != nil {
-		hooks, _ = hookService.List()
-	}
-
-	templates.SettingsPage(project, categories, stats, config, taskTemplates, workflows, hooks).Render(r.Context(), w)
-}
-
-// CreateHook handles POST /p/{slug}/hooks — adds a new hook.
-func (h *UIHandler) CreateHook(w http.ResponseWriter, r *http.Request) {
-	slug := chi.URLParam(r, "slug")
-	project, err := h.projectService.GetBySlug(slug)
-	if err != nil {
-		http.Error(w, "Project not found", http.StatusNotFound)
-		return
-	}
-
-	var input struct {
-		Event   string `json:"event"`
-		Command string `json:"command"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		http.Error(w, "Invalid request", http.StatusBadRequest)
-		return
-	}
-
-	hookService := h.projectService.HookServiceFor(project.Path)
-	hookService.Add(core.Hook{
-		Event:   core.HookEvent(input.Event),
-		Command: input.Command,
-	})
-
-	hooks, _ := hookService.List()
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	templates.HookList(hooks, slug).Render(r.Context(), w)
-}
-
-// DeleteHook handles DELETE /p/{slug}/hooks/{hookID} — removes a hook.
-func (h *UIHandler) DeleteHook(w http.ResponseWriter, r *http.Request) {
-	slug := chi.URLParam(r, "slug")
-	hookIDStr := chi.URLParam(r, "hookID")
-	hookID, err := strconv.Atoi(hookIDStr)
-	if err != nil {
-		http.Error(w, "Invalid hook ID", http.StatusBadRequest)
-		return
-	}
-
-	project, err := h.projectService.GetBySlug(slug)
-	if err != nil {
-		http.Error(w, "Project not found", http.StatusNotFound)
-		return
-	}
-
-	hookService := h.projectService.HookServiceFor(project.Path)
-	hookService.Remove(hookID)
-
-	hooks, _ := hookService.List()
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	templates.HookList(hooks, slug).Render(r.Context(), w)
+	templates.SettingsPage(project, categories, stats, config, taskTemplates, workflows).Render(r.Context(), w)
 }
 
 // SaveConfig handles HTMX config save from settings page.

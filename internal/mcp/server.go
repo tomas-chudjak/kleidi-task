@@ -22,12 +22,17 @@ Working on a task:
 2. task_claim (or task_next with claim=true) takes the task for this session.
 3. task_note logs progress, decisions and commits. The description is the spec:
    change one part of it with task_update section + section_content.
-4. task_advance moves through the workflow phases, task_complete finishes.
+4. task_advance moves through the workflow phases. task_complete finishes and
+   takes a note on what was done.
    Leave a note on what is left before stopping with the work unfinished.
 Use task_depend when one task has to wait for another.
 
+The roadmap above the task list holds high-level goals and ideas (R<id>). Record
+an idea with roadmap_add; its steps are ordinary tasks created with the roadmap
+parameter. Only the user closes an item: never do it for them, not in a shell either.
+
 Output contract — task_list and task_search return a pre-rendered markdown
-table. Print that block verbatim. Do not rebuild it as bullets, do not add or
+table, task_list with the roadmap above it. Print that block verbatim. Do not rebuild it as bullets, do not add or
 drop columns, do not re-sort rows, and do not summarize it in prose instead of
 showing it. Rows are already ordered by priority DESC, then created_at DESC.
 Add your own commentary after the table, never in place of it.`
@@ -41,7 +46,7 @@ type Server struct {
 	sessionTag string
 }
 
-// NewServer creates a new MCP server with all tools and resources registered.
+// NewServer creates a new MCP server with all tools registered.
 func NewServer(version string) (*Server, error) {
 	manager, err := db.NewManager()
 	if err != nil {
@@ -64,7 +69,6 @@ func NewServer(version string) (*Server, error) {
 	}
 
 	s.registerTools()
-	s.registerResources()
 
 	return s, nil
 }

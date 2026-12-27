@@ -21,9 +21,17 @@ type TaskCreateInput struct {
 	Type           string `json:"type,omitempty" jsonschema:"work item type (built-in: task, bug, feature, hotfix; or any custom type)"`
 	Description    string `json:"description,omitempty" jsonschema:"task description"`
 	Priority       int64  `json:"priority,omitempty" jsonschema:"higher number means higher priority"`
-	Category       string `json:"category,omitempty" jsonschema:"category/area of work (e.g. backend, frontend, design)"`
+	Category       string `json:"category,omitempty" jsonschema:"area of work, e.g. backend; reuse one from category_list when it fits"`
+	Roadmap        int64  `json:"roadmap,omitempty" jsonschema:"roadmap item this task is a step of, e.g. 90 for R90"`
 	ConversationID string `json:"conversation_id,omitempty" jsonschema:"ID of the AI conversation that created this task"`
 	SessionID      string `json:"session_id,omitempty" jsonschema:"ID of the MCP session"`
+}
+
+type RoadmapAddInput struct {
+	Project     string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
+	Title       string `json:"title" jsonschema:"the goal or idea in a few words"`
+	Description string `json:"description,omitempty" jsonschema:"why it matters and what it could look like; no template"`
+	Priority    int64  `json:"priority,omitempty" jsonschema:"higher number means higher priority"`
 }
 
 type TaskListInput struct {
@@ -52,6 +60,8 @@ type TaskUpdateInput struct {
 	Type        string `json:"type,omitempty" jsonschema:"new type (task, bug, feature, hotfix, or custom)"`
 	Priority    *int64 `json:"priority,omitempty" jsonschema:"new priority"`
 	Category    string `json:"category,omitempty" jsonschema:"new category"`
+
+	Roadmap *int64 `json:"roadmap,omitempty" jsonschema:"make the task a step of this roadmap item, e.g. 90 for R90; 0 detaches it"`
 
 	Section         string  `json:"section,omitempty" jsonschema:"heading of the one description section to replace, e.g. 'Design'; added when missing"`
 	SectionContent  *string `json:"section_content,omitempty" jsonschema:"new content of that section, without its heading; required with section"`
@@ -87,14 +97,10 @@ type TaskDependInput struct {
 type TaskCompleteInput struct {
 	Project string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
 	ID      int64  `json:"id" jsonschema:"task ID"`
+	Note    string `json:"note,omitempty" jsonschema:"what was done, how it was verified, and the commit; added to the work log"`
 }
 
 type TaskDeleteInput struct {
-	Project string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
-	ID      int64  `json:"id" jsonschema:"task ID"`
-}
-
-type TaskArchiveInput struct {
 	Project string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
 	ID      int64  `json:"id" jsonschema:"task ID"`
 }
@@ -116,34 +122,11 @@ type CategoryCreateInput struct {
 }
 
 type CategoryListOutput struct {
-	Categories []core.Category `json:"categories"`
+	Categories []core.CategoryUsage `json:"categories"`
 }
 
 type CategoryOutput struct {
 	Category core.Category `json:"category"`
-}
-
-type TaskBulkUpdateInput struct {
-	Project  string  `json:"project,omitempty" jsonschema:"project slug or 'current'"`
-	IDs      []int64 `json:"ids" jsonschema:"list of task IDs to update"`
-	Status   string  `json:"status,omitempty" jsonschema:"new status for all: todo, doing or done"`
-	Type     string  `json:"type,omitempty" jsonschema:"new type for all (task, bug, feature, hotfix, or custom)"`
-	Priority *int64  `json:"priority,omitempty" jsonschema:"new priority for all"`
-	Category string  `json:"category,omitempty" jsonschema:"new category for all"`
-}
-
-type TaskBulkCompleteInput struct {
-	Project string  `json:"project,omitempty" jsonschema:"project slug or 'current'"`
-	IDs     []int64 `json:"ids" jsonschema:"list of task IDs to mark as done"`
-}
-
-type BulkOutput struct {
-	Updated int      `json:"updated"`
-	Errors  []string `json:"errors,omitempty"`
-}
-
-type ExtendedStatsOutput struct {
-	Stats core.ExtendedStats `json:"stats"`
 }
 
 type ProjectBackupInput struct {
@@ -206,17 +189,6 @@ type TaskHistoryOutput struct {
 	Count   int                 `json:"count"`
 }
 
-type TaskSuggestInput struct {
-	Project string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
-}
-
-type TaskSuggestOutput struct {
-	Suggestions []core.Suggestion `json:"suggestions"`
-	Count       int               `json:"count"`
-	New         int               `json:"new"`
-	Duplicates  int               `json:"duplicates"`
-}
-
 type TemplateGetInput struct {
 	Project string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
 	Type    string `json:"type" jsonschema:"task type to get template for (task, bug, feature, hotfix, or custom)"`
@@ -251,6 +223,11 @@ func (s *Server) registerTools() {
 		Name:        "task_create",
 		Description: "Create a new task or bug in a project. REQUIRED: call template_get first to fetch the template for the task type, fill in every template section using the task context, and pass the completed template as the description. This is validated server-side — when the project runs strict template enforcement, a description missing template sections is rejected with the list of missing headings.",
 	}, s.taskCreate)
+
+	addTool(s, &mcp.Tool{
+		Name:        "roadmap_add",
+		Description: "Add a high-level goal or an idea to the roadmap shown above the task list. A title is enough. Turn it into work with task_create and its roadmap parameter. Only the user closes an item.",
+	}, s.roadmapAdd)
 
 	addTool(s, &mcp.Tool{
 		Name:        "template_get",
@@ -294,7 +271,7 @@ func (s *Server) registerTools() {
 
 	addTool(s, &mcp.Tool{
 		Name:        "task_complete",
-		Description: "Mark a task as done. Reports which tasks this unblocked.",
+		Description: "Mark a task as done. Pass a note saying what was done. Needs the outcome of each phase in its description section. Reports which tasks this unblocked.",
 	}, s.taskComplete)
 
 	addTool(s, &mcp.Tool{
@@ -303,18 +280,8 @@ func (s *Server) registerTools() {
 	}, s.taskDelete)
 
 	addTool(s, &mcp.Tool{
-		Name:        "task_archive",
-		Description: "Archive a completed task (removes it from active views)",
-	}, s.taskArchive)
-
-	addTool(s, &mcp.Tool{
-		Name:        "task_unarchive",
-		Description: "Unarchive a task (restore it back to done status)",
-	}, s.taskUnarchive)
-
-	addTool(s, &mcp.Tool{
 		Name:        "category_list",
-		Description: "List all categories for a project",
+		Description: "List the categories of a project with the number of tasks in each. Reuse one of them when creating a task.",
 		Annotations: readOnly,
 	}, s.categoryList)
 
@@ -322,22 +289,6 @@ func (s *Server) registerTools() {
 		Name:        "category_create",
 		Description: "Create a new category (area of work like backend, frontend, design)",
 	}, s.categoryCreate)
-
-	addTool(s, &mcp.Tool{
-		Name:        "task_bulk_update",
-		Description: "Update multiple tasks at once (change status, type, priority, or category for a list of task IDs)",
-	}, s.taskBulkUpdate)
-
-	addTool(s, &mcp.Tool{
-		Name:        "task_bulk_complete",
-		Description: "Mark multiple tasks as done at once",
-	}, s.taskBulkComplete)
-
-	addTool(s, &mcp.Tool{
-		Name:        "project_stats_extended",
-		Description: "Get extended project statistics: velocity (completed this week), type breakdown, recent completions",
-		Annotations: readOnly,
-	}, s.projectStatsExtended)
 
 	addTool(s, &mcp.Tool{
 		Name:        "project_backup",
@@ -398,12 +349,6 @@ func (s *Server) registerTools() {
 		Description: "Show unfinished work across all registered projects: open, in progress, blocked and stale counts, and the next task of each.",
 		Annotations: readOnly,
 	}, s.projectOverview)
-
-	addTool(s, &mcp.Tool{
-		Name:        "task_suggest",
-		Description: "Scan source code for TODO/FIXME/HACK/XXX comments and suggest new tasks. Checks for duplicates against existing tasks.",
-		Annotations: readOnly,
-	}, s.taskSuggest)
 }
 
 func (s *Server) taskCreate(ctx context.Context, req *mcp.CallToolRequest, input TaskCreateInput) (*mcp.CallToolResult, TaskOutput, error) {
@@ -421,6 +366,7 @@ func (s *Server) taskCreate(ctx context.Context, req *mcp.CallToolRequest, input
 		taskType, title = core.DetectTypeFromTitle(title, core.TypeTask)
 	}
 
+	hint := s.newCategoryHint(ctx, input.Project, input.Category)
 	task, err := taskService.Create(ctx, core.CreateTaskInput{
 		Title:          title,
 		Description:    input.Description,
@@ -429,13 +375,17 @@ func (s *Server) taskCreate(ctx context.Context, req *mcp.CallToolRequest, input
 		Category:       input.Category,
 		ConversationID: input.ConversationID,
 		SessionID:      input.SessionID,
+		RoadmapID:      input.Roadmap,
 		Source:         core.SourceMCP,
 	})
 	if err != nil {
 		return nil, TaskOutput{}, err
 	}
 
-	text := fmt.Sprintf("Created %s #%d: %s", task.Type, task.ID, task.Title)
+	text := fmt.Sprintf("Created %s #%d: %s", task.Type, task.ID, task.Title) + hint
+	if task.RoadmapID != 0 {
+		text += fmt.Sprintf(" (step %d of roadmap item R%d)", task.ChildOrder, task.RoadmapID)
+	}
 	return textResult(text), TaskOutput{Task: task}, nil
 }
 
@@ -577,7 +527,10 @@ func (s *Server) taskList(ctx context.Context, req *mcp.CallToolRequest, input T
 		return nil, TaskListOutput{}, err
 	}
 
-	text := render.Markdown(result.Tasks, s.listMeta(ctx, projectPath, taskService, result))
+	meta := s.listMeta(ctx, projectPath, taskService, result)
+	// Like the header, the roadmap is context: failing to read it does not cost the list.
+	meta.Roadmap, _ = taskService.Roadmap(ctx, false)
+	text := render.Markdown(result.Tasks, meta)
 	return textResult(text), TaskListOutput{Tasks: result.Tasks, Count: len(result.Tasks)}, nil
 }
 
@@ -642,7 +595,7 @@ func (s *Server) taskGet(ctx context.Context, req *mcp.CallToolRequest, input Ta
 func (s *Server) detailText(ctx context.Context, project string, detail core.TaskDetail) string {
 	if path, err := s.resolveProjectPath(project); err == nil {
 		if wf, err := s.projectService.WorkflowServiceFor(path); err == nil {
-			if wc, err := wf.GetContext(ctx, detail.Task); err == nil && len(wc.Phases) > 1 {
+			if wc, err := wf.GetContext(ctx, detail.Task); err == nil && len(wc.Phases) > 1 && !detail.Task.IsRoadmap() {
 				detail.Workflow = &wc
 			}
 		}
@@ -684,17 +637,20 @@ func (s *Server) taskUpdate(ctx context.Context, req *mcp.CallToolRequest, input
 	}
 	updateInput.ExpectedVersion = input.ExpectedVersion
 	updateInput.ClaimFor = s.sessionName(req)
+	updateInput.Source = core.SourceMCP
+	updateInput.RoadmapID = input.Roadmap
 
+	hint := s.newCategoryHint(ctx, input.Project, input.Category)
 	task, err := taskService.Update(ctx, input.ID, updateInput)
 	if err != nil {
 		return nil, TaskOutput{}, err
 	}
-	text := fmt.Sprintf("Updated task #%d: %s [%s] (version %d)", task.ID, task.Title, task.Status, task.Version)
+	text := fmt.Sprintf("Updated task #%d: %s [%s] (version %d)", task.ID, task.Title, task.Status, task.Version) + hint
 
 	switch task.Status {
 	case core.StatusDone:
 		if input.Status != "" {
-			text += unblockedText(ctx, taskService, task.ID)
+			text += finishedText(ctx, taskService, task)
 		}
 	case core.StatusDoing:
 		if input.Status != "" {
@@ -710,12 +666,16 @@ func (s *Server) taskComplete(ctx context.Context, req *mcp.CallToolRequest, inp
 		return nil, TaskOutput{}, err
 	}
 
-	task, err := taskService.Complete(ctx, input.ID)
+	task, err := taskService.CompleteWith(ctx, input.ID, core.CompleteOptions{
+		Note:   input.Note,
+		Author: s.sessionName(req),
+		Source: core.SourceMCP,
+	})
 	if err != nil {
 		return nil, TaskOutput{}, err
 	}
 
-	text := fmt.Sprintf("Completed task #%d: %s", task.ID, task.Title) + unblockedText(ctx, taskService, task.ID)
+	text := fmt.Sprintf("Completed task #%d: %s", task.ID, task.Title) + finishedText(ctx, taskService, task)
 	return textResult(text), TaskOutput{Task: task}, nil
 }
 
@@ -725,39 +685,14 @@ func (s *Server) taskDelete(ctx context.Context, req *mcp.CallToolRequest, input
 		return nil, DeleteOutput{}, err
 	}
 
+	if task, err := taskService.Get(ctx, input.ID); err == nil && task.IsRoadmap() {
+		return nil, DeleteOutput{}, fmt.Errorf("%w: only the user deletes a roadmap item, with 'klt delete %d'", core.ErrInvalidInput, input.ID)
+	}
 	if err := taskService.Delete(ctx, input.ID); err != nil {
 		return nil, DeleteOutput{}, err
 	}
 
 	return textResult(fmt.Sprintf("Deleted task #%d", input.ID)), DeleteOutput{Success: true}, nil
-}
-
-func (s *Server) taskArchive(ctx context.Context, req *mcp.CallToolRequest, input TaskArchiveInput) (*mcp.CallToolResult, TaskOutput, error) {
-	taskService, err := s.resolveTaskService(input.Project)
-	if err != nil {
-		return nil, TaskOutput{}, err
-	}
-
-	task, err := taskService.Archive(ctx, input.ID)
-	if err != nil {
-		return nil, TaskOutput{}, err
-	}
-
-	return textResult(fmt.Sprintf("Archived task #%d: %s", task.ID, task.Title)), TaskOutput{Task: task}, nil
-}
-
-func (s *Server) taskUnarchive(ctx context.Context, req *mcp.CallToolRequest, input TaskArchiveInput) (*mcp.CallToolResult, TaskOutput, error) {
-	taskService, err := s.resolveTaskService(input.Project)
-	if err != nil {
-		return nil, TaskOutput{}, err
-	}
-
-	task, err := taskService.Unarchive(ctx, input.ID)
-	if err != nil {
-		return nil, TaskOutput{}, err
-	}
-
-	return textResult(fmt.Sprintf("Unarchived task #%d: %s (back to done)", task.ID, task.Title)), TaskOutput{Task: task}, nil
 }
 
 func (s *Server) projectBackup(ctx context.Context, req *mcp.CallToolRequest, input ProjectBackupInput) (*mcp.CallToolResult, ProjectBackupOutput, error) {
@@ -898,132 +833,20 @@ func (s *Server) resolveTaskService(project string) (*core.TaskService, error) {
 	return s.projectService.TaskServiceFor(projectPath)
 }
 
-func (s *Server) taskBulkUpdate(ctx context.Context, req *mcp.CallToolRequest, input TaskBulkUpdateInput) (*mcp.CallToolResult, BulkOutput, error) {
-	taskService, err := s.resolveTaskService(input.Project)
-	if err != nil {
-		return nil, BulkOutput{}, err
-	}
-
-	var updated int
-	var errors []string
-	for _, id := range input.IDs {
-		upd := core.UpdateTaskInput{}
-		if input.Status != "" {
-			s := core.TaskStatus(input.Status)
-			upd.Status = &s
-		}
-		if input.Type != "" {
-			t := core.TaskType(input.Type)
-			upd.Type = &t
-		}
-		if input.Priority != nil {
-			upd.Priority = input.Priority
-		}
-		if input.Category != "" {
-			upd.Category = &input.Category
-		}
-		_, err := taskService.Update(ctx, id, upd)
-		if err != nil {
-			errors = append(errors, fmt.Sprintf("#%d: %v", id, err))
-		} else {
-			updated++
-		}
-	}
-
-	text := fmt.Sprintf("Updated %d/%d tasks.", updated, len(input.IDs)) + errorLines(errors)
-	return textResult(text), BulkOutput{Updated: updated, Errors: errors}, nil
-}
-
-func (s *Server) taskBulkComplete(ctx context.Context, req *mcp.CallToolRequest, input TaskBulkCompleteInput) (*mcp.CallToolResult, BulkOutput, error) {
-	taskService, err := s.resolveTaskService(input.Project)
-	if err != nil {
-		return nil, BulkOutput{}, err
-	}
-
-	var updated int
-	var errors []string
-	for _, id := range input.IDs {
-		_, err := taskService.Complete(ctx, id)
-		if err != nil {
-			errors = append(errors, fmt.Sprintf("#%d: %v", id, err))
-		} else {
-			updated++
-		}
-	}
-
-	text := fmt.Sprintf("Completed %d/%d tasks.", updated, len(input.IDs)) + errorLines(errors)
-	return textResult(text), BulkOutput{Updated: updated, Errors: errors}, nil
-}
-
-func (s *Server) projectStatsExtended(ctx context.Context, req *mcp.CallToolRequest, input ProjectStatsInput) (*mcp.CallToolResult, ExtendedStatsOutput, error) {
-	var projectPath string
-	if input.Slug != "" && input.Slug != "current" {
-		project, err := s.projectService.GetBySlug(input.Slug)
-		if err != nil {
-			return nil, ExtendedStatsOutput{}, err
-		}
-		projectPath = project.Path
-	} else {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, ExtendedStatsOutput{}, fmt.Errorf("getting working directory: %w", err)
-		}
-		projectPath, err = s.projectService.DetectProject(cwd)
-		if err != nil {
-			return nil, ExtendedStatsOutput{}, err
-		}
-	}
-
-	taskService, err := s.projectService.TaskServiceFor(projectPath)
-	if err != nil {
-		return nil, ExtendedStatsOutput{}, err
-	}
-
-	stats, err := taskService.ExtendedStats(ctx)
-	if err != nil {
-		return nil, ExtendedStatsOutput{}, err
-	}
-
-	text := fmt.Sprintf("Todo: %d | Doing: %d | Done: %d | Bugs: %d\n", stats.Todo, stats.Doing, stats.Done, stats.BugsOpen)
-	text += fmt.Sprintf("Completed this week: %d | Total: %d\n", stats.CompletedThisWeek, stats.Total)
-	if len(stats.TypeBreakdown) > 0 {
-		text += "Type breakdown: "
-		for i, tc := range stats.TypeBreakdown {
-			if i > 0 {
-				text += ", "
-			}
-			text += fmt.Sprintf("%s=%d", tc.Type, tc.Count)
-		}
-		text += "\n"
-	}
-	if len(stats.RecentCompleted) > 0 {
-		text += "Recent completions:\n"
-		for _, t := range stats.RecentCompleted {
-			text += fmt.Sprintf("  #%d %s", t.ID, t.Title)
-			if t.CompletedAt != nil {
-				text += fmt.Sprintf(" (%s)", t.CompletedAt.Format("Jan 2 15:04"))
-			}
-			text += "\n"
-		}
-	}
-
-	return textResult(text), ExtendedStatsOutput{Stats: stats}, nil
-}
-
 func (s *Server) categoryList(ctx context.Context, req *mcp.CallToolRequest, input CategoryListInput) (*mcp.CallToolResult, CategoryListOutput, error) {
 	catService, err := s.resolveCategoryService(input.Project)
 	if err != nil {
 		return nil, CategoryListOutput{}, err
 	}
 
-	categories, err := catService.List(ctx)
+	categories, err := catService.Usage(ctx)
 	if err != nil {
 		return nil, CategoryListOutput{}, err
 	}
 
-	text := fmt.Sprintf("Found %d category(ies):\n", len(categories))
+	text := fmt.Sprintf("%d categories (number of tasks):\n", len(categories))
 	for _, c := range categories {
-		text += fmt.Sprintf("  %s (%s)\n", c.Name, c.Color)
+		text += fmt.Sprintf("  %s (%d)\n", c.Name, c.Tasks)
 	}
 	return textResult(text), CategoryListOutput{Categories: categories}, nil
 }
@@ -1081,57 +904,6 @@ func textResult(text string) *mcp.CallToolResult {
 	}
 }
 
-func errorLines(errors []string) string {
-	if len(errors) == 0 {
-		return ""
-	}
-	return "\nNot changed:\n- " + strings.Join(errors, "\n- ")
-}
-
-func (s *Server) taskSuggest(ctx context.Context, req *mcp.CallToolRequest, input TaskSuggestInput) (*mcp.CallToolResult, TaskSuggestOutput, error) {
-	projectPath, err := s.resolveProjectPath(input.Project)
-	if err != nil {
-		return nil, TaskSuggestOutput{}, err
-	}
-
-	taskService, err := s.projectService.TaskServiceFor(projectPath)
-	if err != nil {
-		return nil, TaskSuggestOutput{}, err
-	}
-
-	suggestService := core.NewSuggestService(projectPath, taskService)
-	suggestions, err := suggestService.Scan(ctx)
-	if err != nil {
-		return nil, TaskSuggestOutput{}, fmt.Errorf("scanning: %w", err)
-	}
-
-	var newCount, dupCount int
-	for _, sg := range suggestions {
-		if sg.ExistingTaskID != nil {
-			dupCount++
-		} else {
-			newCount++
-		}
-	}
-
-	var text string
-	if len(suggestions) == 0 {
-		text = "No suggestions found."
-	} else {
-		text = fmt.Sprintf("Found %d suggestion(s) (%d new, %d matching existing tasks)\n\n", len(suggestions), newCount, dupCount)
-		for i, sg := range suggestions {
-			text += core.FormatSuggestion(sg, i) + "\n"
-		}
-	}
-
-	return textResult(text), TaskSuggestOutput{
-		Suggestions: suggestions,
-		Count:       len(suggestions),
-		New:         newCount,
-		Duplicates:  dupCount,
-	}, nil
-}
-
 func (s *Server) taskAdvance(ctx context.Context, req *mcp.CallToolRequest, input TaskAdvanceInput) (*mcp.CallToolResult, TaskAdvanceOutput, error) {
 	projectPath, err := s.resolveProjectPath(input.Project)
 	if err != nil {
@@ -1151,6 +923,9 @@ func (s *Server) taskAdvance(ctx context.Context, req *mcp.CallToolRequest, inpu
 	text := fmt.Sprintf("Task #%d advanced: %s → %s", input.ID, result.PreviousPhase, result.CurrentPhase)
 	if result.IsComplete {
 		text += " (completed)"
+		if taskService, err := s.resolveTaskService(input.Project); err == nil {
+			text += finishedText(ctx, taskService, result.Task)
+		}
 	} else {
 		text += s.claimWarning(req, result.Task)
 	}

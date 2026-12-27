@@ -76,6 +76,13 @@ var exportCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
+			if taskType == "" && status == "" {
+				items, err := taskService.Roadmap(cmd.Context(), true)
+				if err != nil {
+					return err
+				}
+				tasks = append(items, tasks...)
+			}
 		}
 
 		if len(tasks) == 0 {

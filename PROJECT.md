@@ -377,26 +377,15 @@ project_stats(slug?: string): {
 }
 ```
 
-### 6.2 Resources (context that Claude can "read")
+### 6.2 MCP API design principles
 
-```
-tasks://projects                  → JSON list of all projects
-tasks://project/{slug}            → project overview (stats + recent tasks)
-tasks://project/{slug}/tasks      → all tasks for a project
-tasks://task/{id}                 → task detail
-```
-
-Resources allow Claude to see context **without explicitly calling a tool**. Claude Desktop can expose them as "files" in the UI.
-
-### 6.3 MCP API design principles
-
-1. **Tools are actions, resources are context.** Don't mix them.
+1. **Every tool costs context in every session.** Add one only when agents need it; there are no MCP resources.
 2. **Return values are consistent structures.** No strings like "OK", always JSON.
 3. **Project is optional where it makes sense.** If Claude knows where the user is (project_current), no need to specify it every time.
 4. **No destructive defaults.** `task_delete` doesn't exist as "destructive cleanup". Requires explicit action.
 5. **Errors are readable for AI.** Error messages are designed so Claude can advise the user (e.g., "Project 'foo' not found. Available projects: webapp, ahoylog-css").
 
-### 6.4 Transport
+### 6.3 Transport
 
 - **stdio** — primary mode for Claude Desktop, Cursor, Continue. User adds `klt mcp` as MCP server in client config.
 - **HTTP** — secondary mode for remote or multi-client scenarios. Binds to `localhost:7842/mcp` (port configurable).
@@ -626,7 +615,6 @@ kleidi-task/
 │   ├── mcp/
 │   │   ├── server.go                  # MCP server
 │   │   ├── tools.go                   # Tool implementations
-│   │   ├── resources.go               # Resource implementations
 │   │   └── transport.go               # stdio + HTTP transports
 │   ├── cli/
 │   │   ├── root.go                    # Cobra root cmd

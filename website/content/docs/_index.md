@@ -27,7 +27,6 @@ kleidi-task provides 4 ways to interact with your tasks:
 ## Advanced
 
 - [Workflows](workflows) — Phase-based task workflows with AI prompts
-- [Script Hooks](hooks) — Automate actions on task events
 - [Git Integration](git-integration) — Link commits to tasks
 - [Configuration](configuration) — Global and project settings
 - [Authentication](authentication) — HTTP Basic Auth for teams

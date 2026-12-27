@@ -11,6 +11,7 @@ SELECT * FROM tasks
 WHERE is_archived = 0
   AND (sqlc.narg('status') IS NULL OR instr(',' || sqlc.narg('status') || ',', ',' || status || ',') > 0)
   AND (sqlc.narg('type') IS NULL OR instr(',' || sqlc.narg('type') || ',', ',' || type || ',') > 0)
+  AND (type != 'roadmap' OR instr(',' || sqlc.narg('type') || ',', ',roadmap,') > 0)
   AND (sqlc.narg('category') IS NULL OR instr(',' || sqlc.narg('category') || ',', ',' || category || ',') > 0)
   AND (sqlc.narg('min_priority') IS NULL OR priority >= sqlc.narg('min_priority'))
   AND (sqlc.narg('created_after') IS NULL OR created_at >= sqlc.narg('created_after'))
@@ -23,6 +24,7 @@ SELECT count(*) FROM tasks
 WHERE is_archived = 0
   AND (sqlc.narg('status') IS NULL OR instr(',' || sqlc.narg('status') || ',', ',' || status || ',') > 0)
   AND (sqlc.narg('type') IS NULL OR instr(',' || sqlc.narg('type') || ',', ',' || type || ',') > 0)
+  AND (type != 'roadmap' OR instr(',' || sqlc.narg('type') || ',', ',roadmap,') > 0)
   AND (sqlc.narg('category') IS NULL OR instr(',' || sqlc.narg('category') || ',', ',' || category || ',') > 0)
   AND (sqlc.narg('min_priority') IS NULL OR priority >= sqlc.narg('min_priority'))
   AND (sqlc.narg('created_after') IS NULL OR created_at >= sqlc.narg('created_after'))
@@ -44,19 +46,19 @@ RETURNING *;
 DELETE FROM tasks WHERE id = ?;
 
 -- name: CountTasksByStatus :many
-SELECT status, COUNT(*) as count FROM tasks WHERE is_archived = 0 GROUP BY status;
+SELECT status, COUNT(*) as count FROM tasks WHERE is_archived = 0 AND type != 'roadmap' GROUP BY status;
 
 -- name: CountBugsOpen :one
 SELECT COUNT(*) as count FROM tasks WHERE is_archived = 0 AND type = 'bug' AND status != 'done';
 
 -- name: CountCompletedSince :one
-SELECT COUNT(*) as count FROM tasks WHERE is_archived = 0 AND status = 'done' AND completed_at >= ?;
+SELECT COUNT(*) as count FROM tasks WHERE is_archived = 0 AND type != 'roadmap' AND status = 'done' AND completed_at >= ?;
 
 -- name: CountByType :many
-SELECT type, COUNT(*) as count FROM tasks WHERE is_archived = 0 GROUP BY type;
+SELECT type, COUNT(*) as count FROM tasks WHERE is_archived = 0 AND type != 'roadmap' GROUP BY type;
 
 -- name: RecentCompleted :many
-SELECT * FROM tasks WHERE is_archived = 0 AND status = 'done' ORDER BY completed_at DESC LIMIT ?;
+SELECT * FROM tasks WHERE is_archived = 0 AND type != 'roadmap' AND status = 'done' ORDER BY completed_at DESC LIMIT ?;
 
 -- name: ArchiveTask :one
 UPDATE tasks SET is_archived = 1 WHERE id = ? AND status = 'done' RETURNING *;
@@ -109,3 +111,9 @@ SELECT CAST(COALESCE(MAX(child_order), 0) AS INTEGER) FROM tasks WHERE parent_id
 
 -- name: SetTaskParent :exec
 UPDATE tasks SET parent_id = ?, child_order = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;
+
+-- name: ListRoadmap :many
+SELECT * FROM tasks WHERE type = 'roadmap' AND is_archived = 0 ORDER BY priority DESC, id ASC;
+
+-- name: ListRoadmapIDs :many
+SELECT id FROM tasks WHERE type = 'roadmap';

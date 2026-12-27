@@ -29,7 +29,7 @@ Existing task managers are designed for humans clicking buttons. kleidi-task is 
 - Export/import as JSON or Markdown
 
 **AI Integration**
-- MCP server (stdio) for Claude Desktop, Cursor, VS Code — 29 tools
+- MCP server (stdio) for Claude Desktop, Cursor, VS Code — 24 tools
 - Task workflows with phase-based AI prompts
 - Spec-first task descriptions: templates the agent must fill, an `## Open questions`
   section for unresolved decisions, and a review pass that reports gaps before
@@ -54,7 +54,6 @@ Existing task managers are designed for humans clicking buttons. kleidi-task is 
 **Infrastructure**
 - Docker deployment with compose
 - HTTP Basic Auth for teams
-- Script hooks on task lifecycle events
 - Git commit to task linking
 - VS Code extension with task sidebar
 
@@ -205,11 +204,11 @@ See [docs/mcp-usage.md](docs/mcp-usage.md) for the full MCP tool reference.
 | `klt update <id>` | Update task fields |
 | `klt delete <id>` | Delete a task |
 | `klt split <id> <title>...` | Split a task into ordered child tasks |
+| `klt roadmap` | Goals and ideas above the task list (`add`, `plan`, `link`, `unlink`, `close`) |
 | `klt review <id>` | Review a description for gaps, conflicts and unmade decisions |
 | `klt advance <id>` | Advance task to next workflow phase |
 | `klt archive <id>` | Archive a completed task |
 | `klt unarchive <id>` | Restore an archived task back to done |
-| `klt suggest` | Scan source code for TODO/FIXME comments |
 | `klt export` | Export tasks as JSON or Markdown |
 | `klt import <file>` | Import tasks from file |
 | `klt serve` | Start HTTP server (UI + API) |
@@ -257,7 +256,6 @@ Each project gets its own SQLite database in `.tasks/`. A global registry at `~/
 | [Workflows](docs/workflows.md) | Phase-based task workflows |
 | [Authentication](docs/authentication.md) | HTTP Basic Auth for teams |
 | [Docker](docs/docker.md) | Container deployment |
-| [Script Hooks](docs/hooks.md) | Task lifecycle event hooks |
 | [Git Integration](docs/git-integration.md) | Commit to task linking |
 | [VS Code Extension](docs/vscode-extension.md) | Task sidebar for VS Code/Cursor |
 

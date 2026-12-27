@@ -3,8 +3,6 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -40,12 +38,12 @@ func send(t *testing.T, method, url, body string, header map[string]string) int 
 func TestOtherWebsitesCannotChangeAnything(t *testing.T) {
 	server, slug := setupTestAPI(t)
 	api, page := server.URL+"/api/v1/projects/"+slug, server.URL+"/p/"+slug
-	hook := `{"event":"task.create","command":"true"}`
+	config := `{"default_type":"task","template_enforcement":"warn"}`
 
 	if code := send(t, "POST", api+"/tasks", `{"title":"mine"}`, nil); code != http.StatusCreated {
 		t.Fatalf("a client without an origin should work, got %d", code)
 	}
-	if code := send(t, "POST", page+"/hooks", hook, map[string]string{"Origin": server.URL, "Sec-Fetch-Site": "same-origin"}); code != http.StatusOK {
+	if code := send(t, "POST", page+"/settings/config", config, map[string]string{"Origin": server.URL, "Sec-Fetch-Site": "same-origin"}); code != http.StatusOK {
 		t.Errorf("the UI itself should work, got %d", code)
 	}
 
@@ -56,8 +54,8 @@ func TestOtherWebsitesCannotChangeAnything(t *testing.T) {
 		{"Host": "rebind.evil.example", "Origin": "http://rebind.evil.example"},
 	}
 	for _, h := range evil {
-		if code := send(t, "POST", page+"/hooks", hook, h); code != http.StatusForbidden {
-			t.Errorf("hook from %v: got %d", h, code)
+		if code := send(t, "POST", page+"/settings/config", config, h); code != http.StatusForbidden {
+			t.Errorf("config from %v: got %d", h, code)
 		}
 		if code := send(t, "POST", page+"/tasks/1/delete", "", h); code != http.StatusForbidden {
 			t.Errorf("delete from %v: got %d", h, code)
@@ -73,31 +71,18 @@ func TestOtherWebsitesCannotChangeAnything(t *testing.T) {
 	}
 }
 
-func TestExposedServerNeedsAUserForHooks(t *testing.T) {
+func TestNetworkServerAnswersToAnyName(t *testing.T) {
 	manager, err := db.NewManagerWithRegistryDir(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	projects := core.NewProjectService(manager)
-	dir := t.TempDir()
-	project, err := projects.Init(dir, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(NewRouter(projects, Access{Network: true}))
+	server := httptest.NewServer(NewRouter(core.NewProjectService(manager), Access{Network: true}))
 	defer server.Close()
 
-	// A network-facing server is addressed by whatever name it has.
 	lan := map[string]string{"Host": "tasks.lan:7842"}
 	if code := send(t, "GET", server.URL+"/api/v1/health", "", lan); code != http.StatusOK {
 		t.Errorf("health: %d", code)
-	}
-	if code := send(t, "POST", server.URL+"/p/"+project.Slug+"/hooks", `{"event":"task.create","command":"true"}`, lan); code != http.StatusForbidden {
-		t.Errorf("hook without authentication: %d", code)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".tasks", "hooks.json")); err == nil {
-		t.Error("the hook was stored")
 	}
 }
 
@@ -121,6 +106,9 @@ func TestAPIAgentEndpoints(t *testing.T) {
 		{"DELETE", "/tasks/2/dependencies/1", ``, 200},
 		{"DELETE", "/tasks/2/dependencies/1", ``, 404},
 		{"GET", "/next", ``, 200},
+		{"POST", "/tasks/1/complete", `{"note":`, 400},
+		{"POST", "/tasks/1/complete", `{"note":"built it","author":"a"}`, 200},
+		{"POST", "/tasks/2/complete", ``, 200},
 	} {
 		if code := send(t, step.method, api+step.path, step.body, nil); code != step.want {
 			t.Errorf("%s %s %s: got %d, want %d", step.method, step.path, step.body, code, step.want)
@@ -140,26 +128,46 @@ func TestAllowedHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name          string
-		access        Access
-		host          string
-		read, addHook int
+		name   string
+		access Access
+		host   string
+		want   int
 	}{
-		{"local", Access{}, "localhost:7842", 200, 200},
-		{"local, foreign name", Access{}, "evil.example", 403, 403},
-		{"behind a proxy", Access{AllowedHosts: []string{"tasks.example.com"}}, "tasks.example.com", 200, 403},
-		{"behind a proxy, foreign name", Access{AllowedHosts: []string{"tasks.example.com"}}, "evil.example", 403, 403},
-		{"docker", Access{Network: true, AllowedHosts: []string{"localhost"}}, "localhost:7842", 200, 403},
-		{"docker, foreign name", Access{Network: true, AllowedHosts: []string{"localhost"}}, "evil.example:7842", 403, 403},
+		{"local", Access{}, "localhost:7842", 200},
+		{"local, foreign name", Access{}, "evil.example", 403},
+		{"behind a proxy", Access{AllowedHosts: []string{"tasks.example.com"}}, "tasks.example.com", 200},
+		{"behind a proxy, foreign name", Access{AllowedHosts: []string{"tasks.example.com"}}, "evil.example", 403},
+		{"docker", Access{Network: true, AllowedHosts: []string{"localhost"}}, "localhost:7842", 200},
+		{"docker, foreign name", Access{Network: true, AllowedHosts: []string{"localhost"}}, "evil.example:7842", 403},
 	} {
 		server := httptest.NewServer(NewRouter(projects, tc.access))
 		h := map[string]string{"Host": tc.host}
-		if code := send(t, "GET", server.URL+"/api/v1/projects", "", h); code != tc.read {
+		if code := send(t, "GET", server.URL+"/api/v1/projects", "", h); code != tc.want {
 			t.Errorf("%s: read got %d", tc.name, code)
 		}
-		if code := send(t, "POST", server.URL+"/p/"+project.Slug+"/hooks", `{"event":"task.create","command":"true"}`, h); code != tc.addHook {
-			t.Errorf("%s: hook got %d", tc.name, code)
+		if code := send(t, "POST", server.URL+"/p/"+project.Slug+"/settings/config", `{"default_type":"task","template_enforcement":"warn"}`, h); code != tc.want {
+			t.Errorf("%s: write got %d", tc.name, code)
 		}
 		server.Close()
+	}
+}
+
+func TestUserClosesRoadmapItemInTheUI(t *testing.T) {
+	server, slug := setupTestAPI(t)
+	page, api := server.URL+"/p/"+slug, server.URL+"/api/v1/projects/"+slug
+	for _, step := range []struct {
+		method, url, body string
+		want              int
+	}{
+		{"POST", page + "/roadmap", `{"title":"Launch"}`, 200},
+		{"POST", page + "/roadmap", `{"title":" "}`, 400},
+		{"GET", page + "/t/1", ``, 200},
+		{"POST", api + "/tasks/1/complete", ``, 400},
+		{"PATCH", api + "/tasks/1", `{"status":"done"}`, 400},
+		{"POST", page + "/tasks/1/complete", ``, 200},
+	} {
+		if code := send(t, step.method, step.url, step.body, nil); code != step.want {
+			t.Errorf("%s %s: got %d, want %d", step.method, step.url, code, step.want)
+		}
 	}
 }

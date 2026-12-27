@@ -168,6 +168,11 @@ curl -X DELETE http://localhost:7842/api/v1/projects/kleidi-task/tasks/42
 
 ```bash
 curl -X POST http://localhost:7842/api/v1/projects/kleidi-task/tasks/42/complete
+
+# with a closing note for the work log
+curl -X POST http://localhost:7842/api/v1/projects/kleidi-task/tasks/42/complete \
+  -H "Content-Type: application/json" \
+  -d '{"note": "Fixed in abc123, tests pass", "author": "ci"}'
 ```
 
 ### Archive / Unarchive task

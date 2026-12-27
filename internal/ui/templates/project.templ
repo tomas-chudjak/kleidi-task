@@ -118,7 +118,7 @@ func pageURL(slug string, page int64, f ProjectFilter) string {
 	return buildFilterURL(slug, f, map[string]string{"page": p})
 }
 
-templ ProjectPage(project core.Project, tasks []core.Task, stats core.ProjectStats, filter ProjectFilter, categories []core.Category, workflows []core.WorkflowDef) {
+templ ProjectPage(project core.Project, roadmap []core.Task, tasks []core.Task, stats core.ProjectStats, filter ProjectFilter, categories []core.Category, workflows []core.WorkflowDef) {
 	@Layout(project.Name, project.Slug) {
 		<div data-slug={ project.Slug }></div>
 		<div class="klt-board-header">
@@ -229,6 +229,9 @@ templ ProjectPage(project core.Project, tasks []core.Task, stats core.ProjectSta
 
 		<div class="k-grid k-grid--12 klt-project-grid">
 			<div class="k-col-span-9 klt-project-main">
+				<div id="roadmap">
+					@Roadmap(roadmap, project.Slug)
+				</div>
 				<div id="task-list" class="klt-task-list">
 					@TaskList(tasks, project.Slug, workflows)
 				</div>
@@ -277,6 +280,18 @@ templ ProjectPage(project core.Project, tasks []core.Task, stats core.ProjectSta
 					<a href={ templ.SafeURL("/p/" + project.Slug + "/t/new") } class="klt-add-btn klt-add-btn--outline">
 						<i class="icon icon-file-plus"></i> Detailed task
 					</a>
+					<h3 class="klt-add-card-title klt-roadmap-add">Roadmap idea</h3>
+					<form
+						hx-post={ "/p/" + project.Slug + "/roadmap" }
+						hx-target="#roadmap"
+						hx-swap="innerHTML"
+						hx-on::after-request="this.reset();"
+						hx-ext="json-enc"
+						class="klt-add-form"
+					>
+						<input type="text" name="title" placeholder="A goal or an idea" aria-label="Roadmap idea" required autocomplete="off" data-1p-ignore data-lpignore="true" data-form-type="other"/>
+						<button type="submit" class="klt-add-btn klt-add-btn--outline">Add idea</button>
+					</form>
 				</div>
 
 			</aside>
@@ -371,6 +386,37 @@ templ TaskList(tasks []core.Task, slug string, workflows []core.WorkflowDef) {
 			@TaskRow(t, slug, workflows)
 		}
 	}
+}
+
+// Roadmap renders the open roadmap items above the task list. The first few are
+// always visible, like in the CLI and MCP output.
+templ Roadmap(items []core.Task, slug string) {
+	if len(items) > 0 {
+		<section class="klt-roadmap" aria-label="Roadmap">
+			<h3 class="klt-add-card-title">Roadmap</h3>
+			for i, t := range items {
+				if i < render.RoadmapShown {
+					@roadmapRow(t, slug)
+				}
+			}
+			if len(items) > render.RoadmapShown {
+				<details>
+					<summary class="klt-add-details-toggle">{ fmt.Sprintf("%d more", len(items)-render.RoadmapShown) }</summary>
+					for _, t := range items[render.RoadmapShown:] {
+						@roadmapRow(t, slug)
+					}
+				</details>
+			}
+		</section>
+	}
+}
+
+templ roadmapRow(t core.Task, slug string) {
+	<a class="klt-roadmap-row" href={ templ.SafeURL(fmt.Sprintf("/p/%s/t/%d", slug, t.ID)) }>
+		<span class="klt-task-id">R{ fmt.Sprintf("%d", t.ID) }</span>
+		<span class="klt-roadmap-title">{ t.Title }</span>
+		<span class="klt-roadmap-state">{ render.RoadmapState(t) }</span>
+	</a>
 }
 
 templ Pagination(slug string, filter ProjectFilter) {
