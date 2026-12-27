@@ -310,23 +310,25 @@ templ TaskPage(project core.Project, task core.Task, categories []core.Category,
 								<i class="icon icon-chevron-down klt-select-icon"></i>
 							</div>
 						</div>
-						<div class="klt-field">
-							<label class="klt-field-label">Type</label>
-							<div class="klt-select-wrap">
-								<select
-									class="klt-select"
-									hx-patch={ fmt.Sprintf("/p/%s/tasks/%d/field", project.Slug, task.ID) }
-									hx-target="body"
-									hx-swap="outerHTML"
-									hx-ext="json-enc"
-									name="type"
-									hx-trigger="change"
-								>
-									@TypeOptions(string(task.Type), workflows)
-								</select>
-								<i class="icon icon-chevron-down klt-select-icon"></i>
+						if !task.IsRoadmap() {
+							<div class="klt-field">
+								<label class="klt-field-label">Type</label>
+								<div class="klt-select-wrap">
+									<select
+										class="klt-select"
+										hx-patch={ fmt.Sprintf("/p/%s/tasks/%d/field", project.Slug, task.ID) }
+										hx-target="body"
+										hx-swap="outerHTML"
+										hx-ext="json-enc"
+										name="type"
+										hx-trigger="change"
+									>
+										@TypeOptions(string(task.Type), workflows)
+									</select>
+									<i class="icon icon-chevron-down klt-select-icon"></i>
+								</div>
 							</div>
-						</div>
+						}
 						<div class="klt-field">
 							<label class="klt-field-label">Priority</label>
 							<input

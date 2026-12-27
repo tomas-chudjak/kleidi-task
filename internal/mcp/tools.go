@@ -22,8 +22,16 @@ type TaskCreateInput struct {
 	Description    string `json:"description,omitempty" jsonschema:"task description"`
 	Priority       int64  `json:"priority,omitempty" jsonschema:"higher number means higher priority"`
 	Category       string `json:"category,omitempty" jsonschema:"area of work, e.g. backend; reuse one from category_list when it fits"`
+	Roadmap        int64  `json:"roadmap,omitempty" jsonschema:"roadmap item this task is a step of, e.g. 90 for R90"`
 	ConversationID string `json:"conversation_id,omitempty" jsonschema:"ID of the AI conversation that created this task"`
 	SessionID      string `json:"session_id,omitempty" jsonschema:"ID of the MCP session"`
+}
+
+type RoadmapAddInput struct {
+	Project     string `json:"project,omitempty" jsonschema:"project slug or 'current'"`
+	Title       string `json:"title" jsonschema:"the goal or idea in a few words"`
+	Description string `json:"description,omitempty" jsonschema:"why it matters and what it could look like; no template"`
+	Priority    int64  `json:"priority,omitempty" jsonschema:"higher number means higher priority"`
 }
 
 type TaskListInput struct {
@@ -52,6 +60,8 @@ type TaskUpdateInput struct {
 	Type        string `json:"type,omitempty" jsonschema:"new type (task, bug, feature, hotfix, or custom)"`
 	Priority    *int64 `json:"priority,omitempty" jsonschema:"new priority"`
 	Category    string `json:"category,omitempty" jsonschema:"new category"`
+
+	Roadmap *int64 `json:"roadmap,omitempty" jsonschema:"make the task a step of this roadmap item, e.g. 90 for R90; 0 detaches it"`
 
 	Section         string  `json:"section,omitempty" jsonschema:"heading of the one description section to replace, e.g. 'Design'; added when missing"`
 	SectionContent  *string `json:"section_content,omitempty" jsonschema:"new content of that section, without its heading; required with section"`
@@ -215,6 +225,11 @@ func (s *Server) registerTools() {
 	}, s.taskCreate)
 
 	addTool(s, &mcp.Tool{
+		Name:        "roadmap_add",
+		Description: "Add a high-level goal or an idea to the roadmap shown above the task list. A title is enough. Turn it into work with task_create and its roadmap parameter. Only the user closes an item.",
+	}, s.roadmapAdd)
+
+	addTool(s, &mcp.Tool{
 		Name:        "template_get",
 		Description: "Get the description template for a task type. Use this BEFORE task_create to fetch the template, fill in each section with relevant content, then pass the filled template as the description to task_create.",
 		Annotations: readOnly,
@@ -360,6 +375,7 @@ func (s *Server) taskCreate(ctx context.Context, req *mcp.CallToolRequest, input
 		Category:       input.Category,
 		ConversationID: input.ConversationID,
 		SessionID:      input.SessionID,
+		RoadmapID:      input.Roadmap,
 		Source:         core.SourceMCP,
 	})
 	if err != nil {
@@ -367,6 +383,9 @@ func (s *Server) taskCreate(ctx context.Context, req *mcp.CallToolRequest, input
 	}
 
 	text := fmt.Sprintf("Created %s #%d: %s", task.Type, task.ID, task.Title) + hint
+	if task.RoadmapID != 0 {
+		text += fmt.Sprintf(" (step %d of roadmap item R%d)", task.ChildOrder, task.RoadmapID)
+	}
 	return textResult(text), TaskOutput{Task: task}, nil
 }
 
@@ -508,7 +527,10 @@ func (s *Server) taskList(ctx context.Context, req *mcp.CallToolRequest, input T
 		return nil, TaskListOutput{}, err
 	}
 
-	text := render.Markdown(result.Tasks, s.listMeta(ctx, projectPath, taskService, result))
+	meta := s.listMeta(ctx, projectPath, taskService, result)
+	// Like the header, the roadmap is context: failing to read it does not cost the list.
+	meta.Roadmap, _ = taskService.Roadmap(ctx, false)
+	text := render.Markdown(result.Tasks, meta)
 	return textResult(text), TaskListOutput{Tasks: result.Tasks, Count: len(result.Tasks)}, nil
 }
 
@@ -573,7 +595,7 @@ func (s *Server) taskGet(ctx context.Context, req *mcp.CallToolRequest, input Ta
 func (s *Server) detailText(ctx context.Context, project string, detail core.TaskDetail) string {
 	if path, err := s.resolveProjectPath(project); err == nil {
 		if wf, err := s.projectService.WorkflowServiceFor(path); err == nil {
-			if wc, err := wf.GetContext(ctx, detail.Task); err == nil && len(wc.Phases) > 1 {
+			if wc, err := wf.GetContext(ctx, detail.Task); err == nil && len(wc.Phases) > 1 && !detail.Task.IsRoadmap() {
 				detail.Workflow = &wc
 			}
 		}
@@ -616,6 +638,7 @@ func (s *Server) taskUpdate(ctx context.Context, req *mcp.CallToolRequest, input
 	updateInput.ExpectedVersion = input.ExpectedVersion
 	updateInput.ClaimFor = s.sessionName(req)
 	updateInput.Source = core.SourceMCP
+	updateInput.RoadmapID = input.Roadmap
 
 	hint := s.newCategoryHint(ctx, input.Project, input.Category)
 	task, err := taskService.Update(ctx, input.ID, updateInput)
@@ -627,7 +650,7 @@ func (s *Server) taskUpdate(ctx context.Context, req *mcp.CallToolRequest, input
 	switch task.Status {
 	case core.StatusDone:
 		if input.Status != "" {
-			text += gapsText(ctx, taskService, task) + unblockedText(ctx, taskService, task.ID)
+			text += finishedText(ctx, taskService, task)
 		}
 	case core.StatusDoing:
 		if input.Status != "" {
@@ -652,7 +675,7 @@ func (s *Server) taskComplete(ctx context.Context, req *mcp.CallToolRequest, inp
 		return nil, TaskOutput{}, err
 	}
 
-	text := fmt.Sprintf("Completed task #%d: %s", task.ID, task.Title) + gapsText(ctx, taskService, task) + unblockedText(ctx, taskService, task.ID)
+	text := fmt.Sprintf("Completed task #%d: %s", task.ID, task.Title) + finishedText(ctx, taskService, task)
 	return textResult(text), TaskOutput{Task: task}, nil
 }
 
@@ -662,6 +685,9 @@ func (s *Server) taskDelete(ctx context.Context, req *mcp.CallToolRequest, input
 		return nil, DeleteOutput{}, err
 	}
 
+	if task, err := taskService.Get(ctx, input.ID); err == nil && task.IsRoadmap() {
+		return nil, DeleteOutput{}, fmt.Errorf("%w: only the user deletes a roadmap item, with 'klt delete %d'", core.ErrInvalidInput, input.ID)
+	}
 	if err := taskService.Delete(ctx, input.ID); err != nil {
 		return nil, DeleteOutput{}, err
 	}
@@ -898,7 +924,7 @@ func (s *Server) taskAdvance(ctx context.Context, req *mcp.CallToolRequest, inpu
 	if result.IsComplete {
 		text += " (completed)"
 		if taskService, err := s.resolveTaskService(input.Project); err == nil {
-			text += gapsText(ctx, taskService, result.Task)
+			text += finishedText(ctx, taskService, result.Task)
 		}
 	} else {
 		text += s.claimWarning(req, result.Task)

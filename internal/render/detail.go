@@ -53,7 +53,12 @@ func Detail(d core.TaskDetail) string {
 		fmt.Fprintf(&b, "BLOCKED by %s — do not start before they are done\n", core.FormatIDs(t.BlockedBy))
 	}
 
-	if t.ParentID != nil {
+	if t.IsRoadmap() {
+		fmt.Fprintf(&b, "roadmap item R%d: %s — only the user closes it\n", t.ID, RoadmapState(t))
+	}
+	if t.RoadmapID != 0 {
+		fmt.Fprintf(&b, "step %d of roadmap item R%d\n", t.ChildOrder, t.RoadmapID)
+	} else if t.ParentID != nil {
 		fmt.Fprintf(&b, "part of #%d (step %d)\n", *t.ParentID, t.ChildOrder)
 	}
 	writeTasks(&b, "Waits for", d.DependsOn)

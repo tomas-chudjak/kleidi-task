@@ -29,7 +29,7 @@ Existing task managers are designed for humans clicking buttons. kleidi-task is 
 - Export/import as JSON or Markdown
 
 **AI Integration**
-- MCP server (stdio) for Claude Desktop, Cursor, VS Code — 23 tools
+- MCP server (stdio) for Claude Desktop, Cursor, VS Code — 24 tools
 - Task workflows with phase-based AI prompts
 - Spec-first task descriptions: templates the agent must fill, an `## Open questions`
   section for unresolved decisions, and a review pass that reports gaps before
@@ -204,6 +204,7 @@ See [docs/mcp-usage.md](docs/mcp-usage.md) for the full MCP tool reference.
 | `klt update <id>` | Update task fields |
 | `klt delete <id>` | Delete a task |
 | `klt split <id> <title>...` | Split a task into ordered child tasks |
+| `klt roadmap` | Goals and ideas above the task list (`add`, `plan`, `link`, `unlink`, `close`) |
 | `klt review <id>` | Review a description for gaps, conflicts and unmade decisions |
 | `klt advance <id>` | Advance task to next workflow phase |
 | `klt archive <id>` | Archive a completed task |

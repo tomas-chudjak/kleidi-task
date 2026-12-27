@@ -157,6 +157,13 @@ A finished task should have content in every section its workflow phases must pr
 
 ---
 
+#### `roadmap_add`
+Add a goal or an idea to the roadmap shown above the task list. Only `title` is required. To turn it into work, pass `roadmap` (its ID, 90 for `R90`) to `task_create` or `task_update`. Agents cannot close or delete an item, only the user can.
+
+**Example:** "Add a mobile app to the roadmap"
+
+---
+
 #### `task_next`
 Find the next task to work on: highest priority, not blocked, not taken. `claim=true` takes it in the same step. Optional `type` and `category` filters.
 

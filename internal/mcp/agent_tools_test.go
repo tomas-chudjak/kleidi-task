@@ -102,6 +102,7 @@ func TestMCPToolSet(t *testing.T) {
 	want := []string{
 		"category_create", "category_list",
 		"project_backup", "project_current", "project_list", "project_overview", "project_stats",
+		"roadmap_add",
 		"task_advance", "task_claim", "task_complete", "task_create", "task_delete", "task_depend",
 		"task_get", "task_history", "task_list", "task_next", "task_note", "task_review",
 		"task_search", "task_split", "task_update", "template_get",
@@ -170,5 +171,42 @@ func TestMCPNewCategoryNamesTheExistingOnes(t *testing.T) {
 	}
 	if text, _ := call("category_list", map[string]any{}); !strings.Contains(text, "server (1)") {
 		t.Errorf("category_list: %s", text)
+	}
+}
+
+func TestMCPRoadmap(t *testing.T) {
+	session, slug, cleanup := setupTestServer(t)
+	defer cleanup()
+	call := caller(t, session, slug)
+
+	if text, isErr := call("roadmap_add", map[string]any{"title": "Launch"}); isErr || !strings.Contains(text, "Added R1") {
+		t.Fatalf("roadmap_add: %s", text)
+	}
+	if text, _ := call("task_create", map[string]any{"title": "page", "roadmap": 1}); !strings.Contains(text, "step 1 of roadmap item R1") {
+		t.Errorf("task_create: %s", text)
+	}
+	call("task_create", map[string]any{"title": "news"})
+	call("task_update", map[string]any{"id": 3, "roadmap": 1})
+	if text, _ := call("task_list", map[string]any{"status": "doing"}); !strings.Contains(text, "- R1 Launch — ░░░░░ 0/2") {
+		t.Errorf("the roadmap is above every list, also a filtered one: %s", text)
+	}
+
+	call("task_complete", map[string]any{"id": 2, "note": "n"})
+	if text, _ := call("task_complete", map[string]any{"id": 3, "note": "n"}); !strings.Contains(text, "Tell the user") {
+		t.Errorf("the last step should ask for the user: %s", text)
+	}
+	for tool, args := range map[string]map[string]any{
+		"task_complete": {"id": 1, "note": "n"},
+		"task_update":   {"id": 1, "status": "done"},
+		"task_advance":  {"id": 1},
+		"task_delete":   {"id": 1},
+		"task_claim":    {"id": 1, "force": true},
+	} {
+		if text, isErr := call(tool, args); !isErr {
+			t.Errorf("%s on a roadmap item: %s", tool, text)
+		}
+	}
+	if text, _ := call("task_get", map[string]any{"id": 1}); !strings.Contains(text, "only the user closes it") || strings.Contains(text, "Next phase") {
+		t.Errorf("task_get: %s", text)
 	}
 }

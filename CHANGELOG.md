@@ -8,6 +8,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Roadmap: high-level goals and ideas above the task list, in the terminal, over MCP and in the web UI.
+  `klt roadmap` with `add`, `plan`, `link`, `unlink` and `close`; `roadmap_add` and the `roadmap`
+  parameter of `task_create` and `task_update` over MCP. Only the user closes an item
 - `task_complete` takes a `note`, stored together with the completion; also `klt done --note` and the REST endpoint
 - Claiming a task lists all workflow phases ahead with their instructions
 - `task_create` and `task_update` name the existing categories when the given one is new to the project

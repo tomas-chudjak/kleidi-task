@@ -1280,6 +1280,27 @@ input, select, textarea {
   font-size: 0.85rem;
 }
 
+/* ── Roadmap above the task list ── */
+.klt-roadmap {
+  background: var(--klt-card-bg);
+  border-radius: var(--klt-card-radius);
+  box-shadow: var(--klt-card-shadow);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+.klt-roadmap-row {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 4px 0;
+  color: var(--klt-fg);
+  text-decoration: none;
+}
+.klt-roadmap-row:hover .klt-roadmap-title { text-decoration: underline; }
+.klt-roadmap-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.klt-roadmap-state { color: var(--klt-fg-subtle); font-size: 0.8rem; white-space: nowrap; }
+.klt-roadmap-add { margin-top: 20px; }
+
 /* ── Filter row (status/type + advanced toggle) ── */
 .klt-filters-row {
   display: flex;

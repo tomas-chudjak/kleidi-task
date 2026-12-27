@@ -34,6 +34,7 @@ func MountRoutes(r chi.Router, projectService *core.ProjectService) {
 	// HTMX fragment endpoints (accept JSON, return HTML)
 	r.Get("/p/{slug}/search", h.SearchTasks)
 	r.Post("/p/{slug}/tasks", h.CreateTask)
+	r.Post("/p/{slug}/roadmap", h.AddRoadmapItem)
 	r.Post("/p/{slug}/tasks/{id}/complete", h.CompleteTask)
 	r.Post("/p/{slug}/tasks/{id}/move", h.MoveTask)
 	r.Post("/p/{slug}/tasks/bulk", h.BulkAction)

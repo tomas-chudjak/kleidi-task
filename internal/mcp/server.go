@@ -27,8 +27,12 @@ Working on a task:
    Leave a note on what is left before stopping with the work unfinished.
 Use task_depend when one task has to wait for another.
 
+The roadmap above the task list holds high-level goals and ideas (R<id>). Record
+an idea with roadmap_add; its steps are ordinary tasks created with the roadmap
+parameter. Only the user closes an item: never do it for them, not in a shell either.
+
 Output contract — task_list and task_search return a pre-rendered markdown
-table. Print that block verbatim. Do not rebuild it as bullets, do not add or
+table, task_list with the roadmap above it. Print that block verbatim. Do not rebuild it as bullets, do not add or
 drop columns, do not re-sort rows, and do not summarize it in prose instead of
 showing it. Rows are already ordered by priority DESC, then created_at DESC.
 Add your own commentary after the table, never in place of it.`

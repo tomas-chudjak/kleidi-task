@@ -7,7 +7,8 @@
 //	# | type | status | pri | category | title
 //
 // Parent/child structure rides inside the title cell — a parent shows its
-// progress as "(done/total)", a child is prefixed with ChildPrefix — and so do
+// progress as "(done/total)", a child is prefixed with ChildPrefix, a step of a
+// roadmap item ends with "[R<id>]" — and so do
 // dependencies: a blocked task ends with "[blocked by #n]". Neither widens the
 // table.
 //
@@ -65,7 +66,9 @@ const ChildPrefix = "└ "
 // is indented under it, and a blocked task names what it waits for.
 func Title(t core.Task) string {
 	title := t.Title
-	if t.IsParent() {
+	if t.RoadmapID != 0 {
+		title = fmt.Sprintf("%s [R%d]", t.Title, t.RoadmapID)
+	} else if t.IsParent() {
 		title = fmt.Sprintf("%s (%d/%d)", t.Title, t.ChildDone, t.ChildTotal)
 	} else if t.IsChild() {
 		title = ChildPrefix + t.Title
@@ -85,6 +88,8 @@ type ListMeta struct {
 	Open      int64
 	Done      int64
 	HasCounts bool
+	// Roadmap holds the open roadmap items, shown between the header and the table.
+	Roadmap []core.Task
 	// Pagination — rendered only when TotalPages > 1.
 	Page       int64
 	TotalPages int64
@@ -112,6 +117,11 @@ func Markdown(tasks []core.Task, meta ListMeta) string {
 
 	if header := meta.headerLine(); header != "" {
 		b.WriteString(header)
+		b.WriteString("\n\n")
+	}
+
+	if len(meta.Roadmap) > 0 {
+		b.WriteString(RoadmapMarkdown(meta.Roadmap))
 		b.WriteString("\n\n")
 	}
 

@@ -151,3 +151,23 @@ func TestAllowedHosts(t *testing.T) {
 		server.Close()
 	}
 }
+
+func TestUserClosesRoadmapItemInTheUI(t *testing.T) {
+	server, slug := setupTestAPI(t)
+	page, api := server.URL+"/p/"+slug, server.URL+"/api/v1/projects/"+slug
+	for _, step := range []struct {
+		method, url, body string
+		want              int
+	}{
+		{"POST", page + "/roadmap", `{"title":"Launch"}`, 200},
+		{"POST", page + "/roadmap", `{"title":" "}`, 400},
+		{"GET", page + "/t/1", ``, 200},
+		{"POST", api + "/tasks/1/complete", ``, 400},
+		{"PATCH", api + "/tasks/1", `{"status":"done"}`, 400},
+		{"POST", page + "/tasks/1/complete", ``, 200},
+	} {
+		if code := send(t, step.method, step.url, step.body, nil); code != step.want {
+			t.Errorf("%s %s: got %d, want %d", step.method, step.url, code, step.want)
+		}
+	}
+}

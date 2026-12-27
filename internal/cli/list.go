@@ -63,6 +63,11 @@ var listCmd = &cobra.Command{
 			return err
 		}
 
+		roadmap, err := taskService.Roadmap(cmd.Context(), false)
+		if err != nil {
+			return err
+		}
+
 		switch format {
 		case "json":
 			return render.JSON(os.Stdout, result.Tasks)
@@ -71,10 +76,15 @@ var listCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
+			meta.Roadmap = roadmap
 			fmt.Println(render.Markdown(result.Tasks, meta))
 			return nil
 		}
 
+		if len(roadmap) > 0 {
+			render.RoadmapTable(os.Stdout, roadmap)
+			fmt.Println()
+		}
 		if len(result.Tasks) == 0 {
 			fmt.Println("No tasks found.")
 			return nil

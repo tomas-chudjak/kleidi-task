@@ -139,7 +139,7 @@ func (q *Queries) CountBugsOpen(ctx context.Context) (int64, error) {
 }
 
 const countByType = `-- name: CountByType :many
-SELECT type, COUNT(*) as count FROM tasks WHERE is_archived = 0 GROUP BY type
+SELECT type, COUNT(*) as count FROM tasks WHERE is_archived = 0 AND type != 'roadmap' GROUP BY type
 `
 
 type CountByTypeRow struct {
@@ -171,7 +171,7 @@ func (q *Queries) CountByType(ctx context.Context) ([]CountByTypeRow, error) {
 }
 
 const countCompletedSince = `-- name: CountCompletedSince :one
-SELECT COUNT(*) as count FROM tasks WHERE is_archived = 0 AND status = 'done' AND completed_at >= ?
+SELECT COUNT(*) as count FROM tasks WHERE is_archived = 0 AND type != 'roadmap' AND status = 'done' AND completed_at >= ?
 `
 
 func (q *Queries) CountCompletedSince(ctx context.Context, completedAt sql.NullTime) (int64, error) {
@@ -193,7 +193,7 @@ func (q *Queries) CountOpenChildren(ctx context.Context, parentID sql.NullInt64)
 }
 
 const countTasksByStatus = `-- name: CountTasksByStatus :many
-SELECT status, COUNT(*) as count FROM tasks WHERE is_archived = 0 GROUP BY status
+SELECT status, COUNT(*) as count FROM tasks WHERE is_archived = 0 AND type != 'roadmap' GROUP BY status
 `
 
 type CountTasksByStatusRow struct {
@@ -229,6 +229,7 @@ SELECT count(*) FROM tasks
 WHERE is_archived = 0
   AND (?1 IS NULL OR instr(',' || ?1 || ',', ',' || status || ',') > 0)
   AND (?2 IS NULL OR instr(',' || ?2 || ',', ',' || type || ',') > 0)
+  AND (type != 'roadmap' OR instr(',' || ?2 || ',', ',roadmap,') > 0)
   AND (?3 IS NULL OR instr(',' || ?3 || ',', ',' || category || ',') > 0)
   AND (?4 IS NULL OR priority >= ?4)
   AND (?5 IS NULL OR created_at >= ?5)
@@ -504,11 +505,85 @@ func (q *Queries) ListChildren(ctx context.Context, parentID sql.NullInt64) ([]T
 	return items, nil
 }
 
+const listRoadmap = `-- name: ListRoadmap :many
+SELECT id, type, title, description, status, created_at, updated_at, completed_at, created_by, assigned_to, priority, source, metadata, category, is_archived, phase, parent_id, child_order FROM tasks WHERE type = 'roadmap' AND is_archived = 0 ORDER BY priority DESC, id ASC
+`
+
+func (q *Queries) ListRoadmap(ctx context.Context) ([]Task, error) {
+	rows, err := q.db.QueryContext(ctx, listRoadmap)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Task{}
+	for rows.Next() {
+		var i Task
+		if err := rows.Scan(
+			&i.ID,
+			&i.Type,
+			&i.Title,
+			&i.Description,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CompletedAt,
+			&i.CreatedBy,
+			&i.AssignedTo,
+			&i.Priority,
+			&i.Source,
+			&i.Metadata,
+			&i.Category,
+			&i.IsArchived,
+			&i.Phase,
+			&i.ParentID,
+			&i.ChildOrder,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRoadmapIDs = `-- name: ListRoadmapIDs :many
+SELECT id FROM tasks WHERE type = 'roadmap'
+`
+
+func (q *Queries) ListRoadmapIDs(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listRoadmapIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTasksFiltered = `-- name: ListTasksFiltered :many
 SELECT id, type, title, description, status, created_at, updated_at, completed_at, created_by, assigned_to, priority, source, metadata, category, is_archived, phase, parent_id, child_order FROM tasks
 WHERE is_archived = 0
   AND (?1 IS NULL OR instr(',' || ?1 || ',', ',' || status || ',') > 0)
   AND (?2 IS NULL OR instr(',' || ?2 || ',', ',' || type || ',') > 0)
+  AND (type != 'roadmap' OR instr(',' || ?2 || ',', ',roadmap,') > 0)
   AND (?3 IS NULL OR instr(',' || ?3 || ',', ',' || category || ',') > 0)
   AND (?4 IS NULL OR priority >= ?4)
   AND (?5 IS NULL OR created_at >= ?5)
@@ -591,7 +666,7 @@ func (q *Queries) MaxChildOrder(ctx context.Context, parentID sql.NullInt64) (in
 }
 
 const recentCompleted = `-- name: RecentCompleted :many
-SELECT id, type, title, description, status, created_at, updated_at, completed_at, created_by, assigned_to, priority, source, metadata, category, is_archived, phase, parent_id, child_order FROM tasks WHERE is_archived = 0 AND status = 'done' ORDER BY completed_at DESC LIMIT ?
+SELECT id, type, title, description, status, created_at, updated_at, completed_at, created_by, assigned_to, priority, source, metadata, category, is_archived, phase, parent_id, child_order FROM tasks WHERE is_archived = 0 AND type != 'roadmap' AND status = 'done' ORDER BY completed_at DESC LIMIT ?
 `
 
 func (q *Queries) RecentCompleted(ctx context.Context, limit int64) ([]Task, error) {

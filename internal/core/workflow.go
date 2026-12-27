@@ -178,6 +178,9 @@ func (s *WorkflowService) AdvanceAs(ctx context.Context, taskID int64, owner str
 		if err != nil {
 			return err
 		}
+		if err := rejectRoadmap(row, "advanced"); err != nil {
+			return err
+		}
 		task := taskFromRow(row)
 		if wf, err = workflowDef(ctx, q, string(task.Type)); err != nil {
 			return err
@@ -457,6 +460,9 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, wf WorkflowDef) er
 func (s *WorkflowService) CreateWorkflow(ctx context.Context, wf WorkflowDef) (WorkflowDef, error) {
 	if wf.TaskType == "" {
 		return WorkflowDef{}, fmt.Errorf("%w: task type name is required", ErrInvalidInput)
+	}
+	if wf.TaskType == string(TypeRoadmap) {
+		return WorkflowDef{}, fmt.Errorf("%w: %q is reserved for roadmap items", ErrInvalidInput, wf.TaskType)
 	}
 	if len(wf.Phases) == 0 {
 		wf.Phases = []string{"todo", "doing", "done"}

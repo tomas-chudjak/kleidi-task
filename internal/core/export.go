@@ -94,6 +94,11 @@ func ImportTasks(ctx context.Context, taskService *TaskService, tasks []Task, so
 	if err != nil {
 		return 0, 0, fmt.Errorf("listing existing tasks: %w", err)
 	}
+	items, err := taskService.Roadmap(ctx, true)
+	if err != nil {
+		return 0, 0, err
+	}
+	existing = append(existing, items...)
 	titleSet := make(map[string]bool, len(existing))
 	for _, t := range existing {
 		titleSet[strings.ToLower(t.Title)] = true
@@ -106,14 +111,19 @@ func ImportTasks(ctx context.Context, taskService *TaskService, tasks []Task, so
 			skipped++
 			continue
 		}
-		p, err := taskService.prepareCreate(ctx, CreateTaskInput{
+		input := CreateTaskInput{
 			Title:       t.Title,
 			Description: t.Description,
 			Type:        t.Type,
 			Priority:    t.Priority,
 			Category:    t.Category,
 			Source:      source,
-		})
+		}
+		create := taskService.prepareCreate
+		if t.IsRoadmap() {
+			create = roadmapParams
+		}
+		p, err := create(ctx, input)
 		if err != nil {
 			rejected = append(rejected, fmt.Sprintf("- %q: %v", t.Title, err))
 			continue

@@ -25,6 +25,9 @@ func (s *TaskService) Split(ctx context.Context, parentID int64, children []Chil
 	if err != nil {
 		return nil, err
 	}
+	if parent.IsRoadmap() {
+		return nil, fmt.Errorf("%w: R%d is a roadmap item — give it steps with 'klt roadmap plan' or task_create with roadmap", ErrInvalidInput, parentID)
+	}
 	if parent.ParentID != nil {
 		return nil, fmt.Errorf("%w: task #%d is already a child of #%d — children cannot be split further", ErrInvalidInput, parentID, *parent.ParentID)
 	}

@@ -10,6 +10,23 @@ import (
 	"github.com/tomas-chudjak/kleidi-task/internal/render"
 )
 
+func (s *Server) roadmapAdd(ctx context.Context, req *mcp.CallToolRequest, input RoadmapAddInput) (*mcp.CallToolResult, TaskOutput, error) {
+	taskService, err := s.resolveTaskService(input.Project)
+	if err != nil {
+		return nil, TaskOutput{}, err
+	}
+	item, err := taskService.AddRoadmapItem(ctx, core.CreateTaskInput{
+		Title:       input.Title,
+		Description: input.Description,
+		Priority:    input.Priority,
+		Source:      core.SourceMCP,
+	})
+	if err != nil {
+		return nil, TaskOutput{}, err
+	}
+	return textResult(fmt.Sprintf("Added R%d to the roadmap: %s", item.ID, item.Title)), TaskOutput{Task: item}, nil
+}
+
 func (s *Server) taskNext(ctx context.Context, req *mcp.CallToolRequest, input TaskNextInput) (*mcp.CallToolResult, TaskOutput, error) {
 	taskService, err := s.resolveTaskService(input.Project)
 	if err != nil {
@@ -182,6 +199,17 @@ func gapsText(ctx context.Context, taskService *core.TaskService, task core.Task
 		return ""
 	}
 	return fmt.Sprintf("\nStill missing: %s. Add it now with task_update or task_note.", strings.Join(gaps, " and "))
+}
+
+// finishedText says what finishing a task leaves open and what it makes possible.
+func finishedText(ctx context.Context, taskService *core.TaskService, task core.Task) string {
+	text := gapsText(ctx, taskService, task) + unblockedText(ctx, taskService, task.ID)
+	if task.RoadmapID != 0 {
+		if item, err := taskService.Get(ctx, task.RoadmapID); err == nil && item.ReadyToClose() {
+			text += fmt.Sprintf("\nAll steps of roadmap item R%d %q are done. Tell the user: only they decide whether to close it or add more steps.", item.ID, item.Title)
+		}
+	}
+	return text
 }
 
 // unblockedText names the tasks that finishing the given one made ready.

@@ -205,6 +205,21 @@ klt archive 42
 klt unarchive 42
 ```
 
+## Roadmap
+
+A roadmap item is a high-level goal or just an idea. Open items are shown above the task list, at most five. The tasks that fulfil an item are its steps.
+
+```bash
+klt roadmap                                  # all open items, --all includes closed ones
+klt roadmap add "Public launch"              # an idea needs only a title
+klt roadmap plan R90 "FEAT: landing page" "Write the announcement"
+klt roadmap link R90 12 13                   # make existing tasks its steps
+klt roadmap unlink 13
+klt roadmap close R90                        # asks for confirmation
+```
+
+`R90` is the task ID 90, so `klt show 90` and `klt note 90 ...` work too. An item never closes by itself: when all steps are done it is marked `ready to close`, and you close it here or in the web UI. An item with steps cannot be deleted; unlink them first.
+
 ## Import / Export
 
 ### klt export

@@ -155,6 +155,13 @@ func (s *TaskService) prepareCreate(ctx context.Context, input CreateTaskInput) 
 
 // Create creates a new task.
 func (s *TaskService) Create(ctx context.Context, input CreateTaskInput) (Task, error) {
+	if input.RoadmapID != 0 {
+		created, err := s.PlanSteps(ctx, input.RoadmapID, []CreateTaskInput{input})
+		if err != nil {
+			return Task{}, err
+		}
+		return created[0], nil
+	}
 	params, err := s.prepareCreate(ctx, input)
 	if err != nil {
 		return Task{}, err
@@ -336,6 +343,9 @@ func (s *TaskService) Update(ctx context.Context, id int64, input UpdateTaskInpu
 			params.Status = string(*input.Status)
 		}
 		if input.Type != nil && string(*input.Type) != existing.Type {
+			if err := rejectRoadmap(existing, "changed to another type"); err != nil {
+				return err
+			}
 			if err := s.validateType(ctx, q, *input.Type); err != nil {
 				return err
 			}
@@ -355,6 +365,9 @@ func (s *TaskService) Update(ctx context.Context, id int64, input UpdateTaskInpu
 			}
 		}
 		if params.Status == string(StatusDone) && existing.Status != string(StatusDone) {
+			if existing.Type == string(TypeRoadmap) && input.Source != SourceUI {
+				return ErrUserCloses
+			}
 			if err := requireNoOpenChildren(ctx, q, id); err != nil {
 				return err
 			}
@@ -376,7 +389,13 @@ func (s *TaskService) Update(ctx context.Context, id int64, input UpdateTaskInpu
 		if _, err := q.UpdateTask(ctx, params); err != nil {
 			return fmt.Errorf("updating task %d: %w", id, err)
 		}
-		return nil
+		if input.RoadmapID == nil {
+			return nil
+		}
+		if *input.RoadmapID == 0 {
+			return unlinkStep(ctx, q, existing)
+		}
+		return linkStep(ctx, q, *input.RoadmapID, existing)
 	})
 	if err != nil {
 		return Task{}, err
@@ -426,6 +445,9 @@ func validateStatus(status TaskStatus) error {
 // validateType accepts the types that have a workflow: the built-in ones and
 // any custom type the project defined.
 func (s *TaskService) validateType(ctx context.Context, q *generated.Queries, taskType TaskType) error {
+	if taskType == TypeRoadmap {
+		return fmt.Errorf("%w: a roadmap item is not a task type — add one with 'klt roadmap add' or roadmap_add", ErrInvalidInput)
+	}
 	_, err := q.GetWorkflow(ctx, string(taskType))
 	if err == nil {
 		return nil
@@ -456,19 +478,27 @@ func phaseFor(ctx context.Context, q *generated.Queries, taskType string, status
 
 // Delete removes a task and its children. They can be brought back with Restore.
 func (s *TaskService) Delete(ctx context.Context, id int64) error {
-	// The delete itself does not report a missing task.
-	_, err := s.queries.GetTask(ctx, id)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return fmt.Errorf("task %d: %w", id, ErrNotFound)
+	return s.inTx(ctx, func(q *generated.Queries) error {
+		row, err := getTaskRow(ctx, q, id)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("getting task %d: %w", id, err)
-	}
-
-	if err := s.queries.DeleteTask(ctx, id); err != nil {
-		return fmt.Errorf("deleting task %d: %w", id, err)
-	}
-	return nil
+		if row.Type == string(TypeRoadmap) {
+			// The steps are tasks in their own right, but the database would delete
+			// them along with their parent.
+			steps, err := q.ListChildren(ctx, sql.NullInt64{Int64: id, Valid: true})
+			if err != nil {
+				return fmt.Errorf("listing steps of R%d: %w", id, err)
+			}
+			if len(steps) > 0 {
+				return fmt.Errorf("%w: roadmap item R%d has %d step(s) — unlink them first with 'klt roadmap unlink'", ErrInvalidInput, id, len(steps))
+			}
+		}
+		if err := q.DeleteTask(ctx, id); err != nil {
+			return fmt.Errorf("deleting task %d: %w", id, err)
+		}
+		return nil
+	})
 }
 
 // Stats returns aggregate statistics.

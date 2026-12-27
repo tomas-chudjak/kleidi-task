@@ -15,6 +15,8 @@ type CompleteOptions struct {
 	Author string
 	// Source decides whether the finish check applies: only agents are held to it.
 	Source Source
+	// userCloses is set by CloseRoadmapItem only.
+	userCloses bool
 }
 
 // Complete marks a task as done on behalf of a person.
@@ -29,6 +31,9 @@ func (s *TaskService) CompleteWith(ctx context.Context, id int64, opts CompleteO
 		existing, err := getTaskRow(ctx, q, id)
 		if err != nil {
 			return err
+		}
+		if existing.Type == string(TypeRoadmap) && !opts.userCloses && opts.Source != SourceUI {
+			return ErrUserCloses
 		}
 		if err := requireNoOpenChildren(ctx, q, id); err != nil {
 			return err

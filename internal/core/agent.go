@@ -66,6 +66,9 @@ func (s *TaskService) AddDependencies(ctx context.Context, id int64, dependsOn [
 		if err != nil {
 			return err
 		}
+		if err := rejectRoadmap(task, "given dependencies"); err != nil {
+			return err
+		}
 		edges, err := q.ListDependencyEdges(ctx)
 		if err != nil {
 			return fmt.Errorf("reading dependencies: %w", err)
@@ -91,6 +94,9 @@ func (s *TaskService) AddDependencies(ctx context.Context, id int64, dependsOn [
 			}
 			other, err := getTaskRow(ctx, q, dep)
 			if err != nil {
+				return err
+			}
+			if err := rejectRoadmap(other, "a dependency"); err != nil {
 				return err
 			}
 			// A parent already waits for its children, so a dependency between
@@ -225,6 +231,9 @@ func readyParams(limit int64, opts ClaimOptions) generated.ReadyTasksParams {
 func claimTx(ctx context.Context, q *generated.Queries, row generated.Task, opts ClaimOptions) error {
 	if opts.Owner == "" {
 		return fmt.Errorf("%w: claiming needs an owner", ErrInvalidInput)
+	}
+	if err := rejectRoadmap(row, "worked on directly"); err != nil {
+		return err
 	}
 	if row.Status == string(StatusDone) {
 		return fmt.Errorf("%w: task #%d is already done", ErrInvalidInput, row.ID)
@@ -450,6 +459,13 @@ func (s *TaskService) attachRelations(ctx context.Context, tasks []Task) {
 		for _, b := range blockers {
 			if t := index[b.TaskID]; t != nil {
 				t.BlockedBy = append(t.BlockedBy, b.DependsOnID)
+			}
+		}
+	}
+	if items, err := s.queries.ListRoadmapIDs(ctx); err == nil && len(items) > 0 {
+		for i := range tasks {
+			if p := tasks[i].ParentID; p != nil && slices.Contains(items, *p) {
+				tasks[i].RoadmapID = *p
 			}
 		}
 	}
